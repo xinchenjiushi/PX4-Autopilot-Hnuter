@@ -94,6 +94,10 @@ private:
 
 	void updateActuatorControlsStatus(const vehicle_torque_setpoint_s &vehicle_torque_setpoint, float dt);
 	bool runHnuterControl(const vehicle_angular_velocity_s &angular_velocity, float dt, const matrix::Vector3f &rates);
+	bool runHnuterPidControl(const vehicle_angular_velocity_s &angular_velocity, float dt, const matrix::Vector3f &rates,
+				 const vehicle_odometry_s &odom, const vehicle_attitude_s &att,
+				 const trajectory_setpoint_s &traj_sp, const vehicle_attitude_setpoint_s &att_sp,
+				 bool have_att_sp, matrix::Vector3f &f_body, matrix::Vector3f &tau_c);
 
 	RateControl _rate_control; ///< class for rate control calculations
 
@@ -150,6 +154,7 @@ private:
 	bool _hnuter_xy_lock_initialized{false};
 	bool _hnuter_prev_armed{false};
 	bool _hnuter_prev_landed{true};
+	bool _hnuter_lqri_fallback_warned{false};
 	hrt_abstime _hnuter_armed_time{0};
 
 	DEFINE_PARAMETERS(
@@ -183,6 +188,8 @@ private:
 		(ParamFloat<px4::params::MC_ACRO_SUPEXPO>) _param_mc_acro_supexpo,		/**< superexpo stick curve shape (roll & pitch) */
 		(ParamFloat<px4::params::MC_ACRO_SUPEXPOY>) _param_mc_acro_supexpoy,		/**< superexpo stick curve shape (yaw) */
 
-		(ParamBool<px4::params::MC_BAT_SCALE_EN>) _param_mc_bat_scale_en
+		(ParamBool<px4::params::MC_BAT_SCALE_EN>) _param_mc_bat_scale_en,
+
+		(ParamInt<px4::params::HN_CTRL_MODE>) _param_hn_ctrl_mode
 	)
 };

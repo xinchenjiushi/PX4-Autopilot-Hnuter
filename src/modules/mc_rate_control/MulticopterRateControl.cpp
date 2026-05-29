@@ -348,6 +348,59 @@ bool MulticopterRateControl::runHnuterControl(const vehicle_angular_velocity_s &
 	_hnuter_prev_armed = _vehicle_control_mode.flag_armed;
 	_hnuter_prev_landed = _landed;
 
+	matrix::Vector3f f_body{};
+	matrix::Vector3f tau_c{};
+	const int32_t hn_ctrl_mode = _param_hn_ctrl_mode.get();
+
+	if (hn_ctrl_mode == 0) {
+		_hnuter_lqri_fallback_warned = false;
+
+	} else {
+		if (!_hnuter_lqri_fallback_warned) {
+			PX4_WARN("HN_CTRL_MODE %ld not implemented yet, falling back to PID", static_cast<long>(hn_ctrl_mode));
+			_hnuter_lqri_fallback_warned = true;
+		}
+	}
+
+	if (!runHnuterPidControl(angular_velocity, dt, rates, odom, att, traj_sp, att_sp, have_att_sp, f_body, tau_c)) {
+		return true;
+	}
+
+	vehicle_thrust_setpoint_s vehicle_thrust_setpoint{};
+	vehicle_torque_setpoint_s vehicle_torque_setpoint{};
+
+	const float mass = 4.5f;
+	const float gravity = 9.81f;
+	const float max_thrust_per_arm = 85.48f * 2.0f;
+	const float max_tail_thrust = 85.48f;
+	const float l1 = 0.33f;
+	const float l2 = 0.664f;
+
+	vehicle_thrust_setpoint.xyz[0] = f_body(0) / max_thrust_per_arm;
+	vehicle_thrust_setpoint.xyz[1] = f_body(1) / max_thrust_per_arm;
+	vehicle_thrust_setpoint.xyz[2] = f_body(2) / (mass * gravity * 2.0f);
+	vehicle_torque_setpoint.xyz[0] = tau_c(0) / (max_thrust_per_arm * l1);
+	vehicle_torque_setpoint.xyz[1] = -tau_c(1) / (max_tail_thrust * l2);
+	vehicle_torque_setpoint.xyz[2] = tau_c(2) / (max_thrust_per_arm * l1);
+
+	vehicle_thrust_setpoint.timestamp_sample = angular_velocity.timestamp_sample;
+	vehicle_thrust_setpoint.timestamp = hrt_absolute_time();
+	_vehicle_thrust_setpoint_pub.publish(vehicle_thrust_setpoint);
+
+	vehicle_torque_setpoint.timestamp_sample = angular_velocity.timestamp_sample;
+	vehicle_torque_setpoint.timestamp = vehicle_thrust_setpoint.timestamp;
+	_vehicle_torque_setpoint_pub.publish(vehicle_torque_setpoint);
+
+	updateActuatorControlsStatus(vehicle_torque_setpoint, dt);
+	return true;
+}
+
+bool MulticopterRateControl::runHnuterPidControl(const vehicle_angular_velocity_s &angular_velocity, float dt,
+		const matrix::Vector3f &rates, const vehicle_odometry_s &odom, const vehicle_attitude_s &att,
+		const trajectory_setpoint_s &traj_sp, const vehicle_attitude_setpoint_s &att_sp, bool have_att_sp,
+		matrix::Vector3f &f_body, matrix::Vector3f &tau_c)
+{
+	const hrt_abstime now = angular_velocity.timestamp_sample;
 	const float mass = 4.5f;
 	const float gravity = 9.81f;
 
@@ -435,7 +488,7 @@ bool MulticopterRateControl::runHnuterControl(const vehicle_angular_velocity_s &
 	const Dcmf R{Quatf(att.q)};
 	const matrix::Vector3f gravity_vec{0.f, 0.f, gravity};
 	const matrix::Vector3f f_world = mass * (acc_des - gravity_vec);
-	matrix::Vector3f f_body = R.transpose() * f_world;
+	f_body = R.transpose() * f_world;
 
 	if (tilt_suppress_active) {
 		f_body(0) = 0.f;
@@ -512,33 +565,8 @@ bool MulticopterRateControl::runHnuterControl(const vehicle_angular_velocity_s &
 	const matrix::Vector3f target_attitude_rate{0.f, 0.f, yaw_rate_sp};
 	const matrix::Vector3f omega_error = rates - R.transpose() * R_des * target_attitude_rate;
 
-	matrix::Vector3f tau_c = -KR.emult(e_R) - KI.emult(_hnuter_integral_e_R) - Domega.emult(omega_error);
+	tau_c = -KR.emult(e_R) - KI.emult(_hnuter_integral_e_R) - Domega.emult(omega_error);
 	tau_c(2) = math::constrain(tau_c(2), -0.5f, 0.5f);
-
-	vehicle_thrust_setpoint_s vehicle_thrust_setpoint{};
-	vehicle_torque_setpoint_s vehicle_torque_setpoint{};
-
-	const float max_thrust_per_arm = 85.48f * 2.0f;
-	const float max_tail_thrust = 85.48f;
-	const float l1 = 0.33f;
-	const float l2 = 0.664f;
-
-	vehicle_thrust_setpoint.xyz[0] = f_body(0) / max_thrust_per_arm;
-	vehicle_thrust_setpoint.xyz[1] = f_body(1) / max_thrust_per_arm;
-	vehicle_thrust_setpoint.xyz[2] = f_body(2) / (mass * gravity * 2.0f);
-	vehicle_torque_setpoint.xyz[0] = tau_c(0) / (max_thrust_per_arm * l1);
-	vehicle_torque_setpoint.xyz[1] = -tau_c(1) / (max_tail_thrust * l2);
-	vehicle_torque_setpoint.xyz[2] = tau_c(2) / (max_thrust_per_arm * l1);
-
-	vehicle_thrust_setpoint.timestamp_sample = angular_velocity.timestamp_sample;
-	vehicle_thrust_setpoint.timestamp = hrt_absolute_time();
-	_vehicle_thrust_setpoint_pub.publish(vehicle_thrust_setpoint);
-
-	vehicle_torque_setpoint.timestamp_sample = angular_velocity.timestamp_sample;
-	vehicle_torque_setpoint.timestamp = vehicle_thrust_setpoint.timestamp;
-	_vehicle_torque_setpoint_pub.publish(vehicle_torque_setpoint);
-
-	updateActuatorControlsStatus(vehicle_torque_setpoint, dt);
 	return true;
 }
 

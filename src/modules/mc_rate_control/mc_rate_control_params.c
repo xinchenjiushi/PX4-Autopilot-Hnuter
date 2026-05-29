@@ -305,3 +305,19 @@ PARAM_DEFINE_INT32(MC_BAT_SCALE_EN, 0);
  * @group Multicopter Rate Control
  */
 PARAM_DEFINE_FLOAT(MC_YAW_TQ_CUTOFF, 2.f);
+
+/**
+ * HNUTER controller mode
+ *
+ * Selects the HNUTER internal controller implementation. PID keeps the current
+ * integrated controller behavior. The LQRI modes are reserved for staged
+ * development and fall back to PID until implemented.
+ *
+ * @value 0 PID force/torque controller
+ * @value 1 LQRI force/torque controller
+ * @value 2 LQRI differential allocation
+ * @min 0
+ * @max 2
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_INT32(HN_CTRL_MODE, 0);
