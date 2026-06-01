@@ -835,6 +835,9 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 	const float rate_scale = math::constrain(_param_hn_lqri_rate_scl.get(), 0.f, 2.f);
 	const float jerk_limit = math::max(_param_hn_lqri_jerk_lim.get(), 0.1f);
 	const float angular_jerk_limit = math::max(_param_hn_lqri_aj_lim.get(), 0.1f);
+	const float acc_xy_limit = math::max(_param_hn_lqri_acc_xy.get(), 0.1f);
+	const float acc_z_limit = math::max(_param_hn_lqri_acc_z.get(), 0.1f);
+	const float acc_leak = math::constrain(_param_hn_lqri_leak.get(), 0.f, 5.f);
 
 	jerk_des(0) *= xy_scale;
 	jerk_des(1) *= xy_scale;
@@ -844,10 +847,16 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 	constrainVector3f(jerk_des, Vector3f{jerk_limit, jerk_limit, jerk_limit});
 	constrainVector3f(angular_jerk_des, Vector3f{angular_jerk_limit, angular_jerk_limit, angular_jerk_limit});
 
-	_hnuter_lqri_acc_des += jerk_des * dt;
+	matrix::Vector3f acc_offset = _hnuter_lqri_acc_des - acc_ff;
+	acc_offset *= math::constrain(1.f - acc_leak * dt, 0.f, 1.f);
+	_hnuter_lqri_acc_des = acc_ff + acc_offset + jerk_des * dt;
 	_hnuter_lqri_ang_acc_des += angular_jerk_des * dt;
 
-	constrainVector3f(_hnuter_lqri_acc_des, Vector3f{6.f, 6.f, 6.f});
+	for (int i = 0; i < 3; i++) {
+		const float limit = (i < 2) ? acc_xy_limit : acc_z_limit;
+		_hnuter_lqri_acc_des(i) = math::constrain(_hnuter_lqri_acc_des(i), acc_ff(i) - limit, acc_ff(i) + limit);
+	}
+
 	constrainVector3f(_hnuter_lqri_ang_acc_des, Vector3f{20.f, 20.f, 10.f});
 
 	const matrix::Vector3f f_world = model.mass * (_hnuter_lqri_acc_des - gravity_vec);
@@ -891,10 +900,13 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 			 (double)pos_error(0), (double)pos_error(1), (double)pos_error(2),
 			 (double)vel_error(0), (double)vel_error(1), (double)vel_error(2),
 			 (double)acc_error(0), (double)acc_error(1), (double)acc_error(2));
-		PX4_INFO("HN LQRI cmd jerk %.2f %.2f %.2f | acc %.2f %.2f %.2f | f %.2f %.2f %.2f",
+		PX4_INFO("HN LQRI cmd jerk %.2f %.2f %.2f | acc %.2f %.2f %.2f | ff %.2f %.2f %.2f",
 			 (double)jerk_des(0), (double)jerk_des(1), (double)jerk_des(2),
 			 (double)_hnuter_lqri_acc_des(0), (double)_hnuter_lqri_acc_des(1), (double)_hnuter_lqri_acc_des(2),
-			 (double)f_body(0), (double)f_body(1), (double)f_body(2));
+			 (double)acc_ff(0), (double)acc_ff(1), (double)acc_ff(2));
+		PX4_INFO("HN LQRI force %.2f %.2f %.2f | acc lim xy/z %.1f %.1f | leak %.2f",
+			 (double)f_body(0), (double)f_body(1), (double)f_body(2),
+			 (double)acc_xy_limit, (double)acc_z_limit, (double)acc_leak);
 		PX4_INFO("HN LQRI att eR %.3f %.3f %.3f | werr %.3f %.3f %.3f | ajerk %.2f %.2f %.2f | tau %.3f %.3f %.3f",
 			 (double)e_R(0), (double)e_R(1), (double)e_R(2),
 			 (double)omega_error(0), (double)omega_error(1), (double)omega_error(2),

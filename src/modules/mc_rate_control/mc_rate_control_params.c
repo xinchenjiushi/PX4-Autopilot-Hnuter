@@ -398,6 +398,49 @@ PARAM_DEFINE_FLOAT(HN_LQRI_JERK_LIM, 3.0f);
 PARAM_DEFINE_FLOAT(HN_LQRI_AJ_LIM, 6.0f);
 
 /**
+ * HNUTER LQRI horizontal acceleration offset limit
+ *
+ * Maximum horizontal acceleration correction that can be accumulated by
+ * integrating the LQRI jerk command around the trajectory feed-forward
+ * acceleration.
+ *
+ * @min 0.1
+ * @max 20.0
+ * @decimal 1
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_LQRI_ACC_XY, 3.0f);
+
+/**
+ * HNUTER LQRI vertical acceleration offset limit
+ *
+ * Maximum vertical acceleration correction that can be accumulated by
+ * integrating the LQRI jerk command around the trajectory feed-forward
+ * acceleration.
+ *
+ * @min 0.1
+ * @max 20.0
+ * @decimal 1
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_LQRI_ACC_Z, 3.0f);
+
+/**
+ * HNUTER LQRI acceleration offset leak
+ *
+ * Pulls the jerk-integrated acceleration correction back toward the trajectory
+ * feed-forward acceleration. This limits long-term drift when testing high
+ * LQRI force blend values.
+ *
+ * @min 0.0
+ * @max 5.0
+ * @unit 1/s
+ * @decimal 2
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_LQRI_LEAK, 0.6f);
+
+/**
  * HNUTER LQRI force blend
  *
  * Blends LQRI force with the PID baseline in HN_CTRL_MODE=1. 0 keeps PID force,
