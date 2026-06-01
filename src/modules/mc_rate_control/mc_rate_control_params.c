@@ -383,7 +383,7 @@ PARAM_DEFINE_FLOAT(HN_LQRI_RATE_SCL, 0.40f);
  * @decimal 1
  * @group Multicopter Rate Control
  */
-PARAM_DEFINE_FLOAT(HN_LQRI_JERK_LIM, 8.0f);
+PARAM_DEFINE_FLOAT(HN_LQRI_JERK_LIM, 3.0f);
 
 /**
  * HNUTER LQRI angular jerk limit
@@ -396,3 +396,41 @@ PARAM_DEFINE_FLOAT(HN_LQRI_JERK_LIM, 8.0f);
  * @group Multicopter Rate Control
  */
 PARAM_DEFINE_FLOAT(HN_LQRI_AJ_LIM, 6.0f);
+
+/**
+ * HNUTER LQRI force blend
+ *
+ * Blends LQRI force with the PID baseline in HN_CTRL_MODE=1. 0 keeps PID force,
+ * 1 uses pure LQRI force. Start small while tuning the LQRI gains.
+ *
+ * @min 0.0
+ * @max 1.0
+ * @decimal 2
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_LQRI_F_BLEND, 0.05f);
+
+/**
+ * HNUTER LQRI torque blend
+ *
+ * Blends LQRI torque with the PID baseline in HN_CTRL_MODE=1. 0 keeps PID
+ * torque, 1 uses pure LQRI torque. The default keeps PID attitude stabilization
+ * because the first flight test showed roll instability with full LQRI torque.
+ *
+ * @min 0.0
+ * @max 1.0
+ * @decimal 2
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_LQRI_T_BLEND, 0.0f);
+
+/**
+ * HNUTER LQRI debug output
+ *
+ * Enables one-second throttled PX4 console prints for LQRI errors, commands,
+ * force/torque, and PID/LQRI blending in HN_CTRL_MODE=1.
+ *
+ * @boolean
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_INT32(HN_LQRI_DEBUG, 0);

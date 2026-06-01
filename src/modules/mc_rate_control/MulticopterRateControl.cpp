@@ -403,8 +403,42 @@ bool MulticopterRateControl::runHnuterControl(const vehicle_angular_velocity_s &
 
 	} else if (hn_ctrl_mode == 1 && have_accel) {
 		_hnuter_lqri_fallback_warned = false;
-		control_ok = runHnuterLqriControl(angular_velocity, dt, rates, odom, att, traj_sp, att_sp, accel, have_att_sp,
-						  f_body, tau_c);
+		matrix::Vector3f f_pid{};
+		matrix::Vector3f tau_pid{};
+		matrix::Vector3f f_lqri{};
+		matrix::Vector3f tau_lqri{};
+
+		const bool pid_ok = runHnuterPidControl(angular_velocity, dt, rates, odom, att, traj_sp, att_sp, have_att_sp,
+				    f_pid, tau_pid);
+		const bool lqri_ok = runHnuterLqriControl(angular_velocity, dt, rates, odom, att, traj_sp, att_sp, accel, have_att_sp,
+				     f_lqri, tau_lqri);
+
+		if (pid_ok && lqri_ok) {
+			const float force_blend = math::constrain(_param_hn_lqri_f_blend.get(), 0.f, 1.f);
+			const float torque_blend = math::constrain(_param_hn_lqri_t_blend.get(), 0.f, 1.f);
+
+			f_body = f_pid * (1.f - force_blend) + f_lqri * force_blend;
+			tau_c = tau_pid * (1.f - torque_blend) + tau_lqri * torque_blend;
+			control_ok = true;
+
+			if (_param_hn_lqri_debug.get() > 0 && now - _hnuter_lqri_blend_debug_time > 1_s) {
+				PX4_INFO("HN LQRI blend f=%.2f t=%.2f | f pid/lqri/final z %.2f %.2f %.2f | tau pid/lqri/final x %.3f %.3f %.3f",
+					 (double)force_blend, (double)torque_blend,
+					 (double)f_pid(2), (double)f_lqri(2), (double)f_body(2),
+					 (double)tau_pid(0), (double)tau_lqri(0), (double)tau_c(0));
+				_hnuter_lqri_blend_debug_time = now;
+			}
+
+		} else if (pid_ok) {
+			if (!_hnuter_lqri_fallback_warned) {
+				PX4_WARN("HN_CTRL_MODE 1 LQRI failed, falling back to PID");
+				_hnuter_lqri_fallback_warned = true;
+			}
+
+			f_body = f_pid;
+			tau_c = tau_pid;
+			control_ok = true;
+		}
 
 	} else if (hn_ctrl_mode == 1) {
 		if (!_hnuter_lqri_fallback_warned) {
@@ -624,6 +658,8 @@ void MulticopterRateControl::resetHnuterControllerState()
 	_hnuter_lqri_ang_acc_des.setZero();
 	_hnuter_xy_lock_initialized = false;
 	_hnuter_lqri_initialized = false;
+	_hnuter_lqri_debug_time = 0;
+	_hnuter_lqri_blend_debug_time = 0;
 }
 
 bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity_s &angular_velocity, float dt,
@@ -691,8 +727,8 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 		_hnuter_lqri_initialized = true;
 	}
 
-	const matrix::Vector3f pos_error = pos - pos_sp;
-	const matrix::Vector3f vel_error = vel - vel_sp;
+	const matrix::Vector3f pos_error = pos_sp - pos;
+	const matrix::Vector3f vel_error = vel_sp - vel;
 	const matrix::Vector3f acc_error = measured_acc_world - _hnuter_lqri_acc_des;
 
 	_hnuter_lqri_integral_pos_error += pos_error * dt;
@@ -772,7 +808,12 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 		float u = 0.f;
 
 		for (int col = 0; col < 24; col++) {
-			u -= HN_LQRI_K[row][col] * error[col];
+			if (row < 3) {
+				u += HN_LQRI_K[row][col] * error[col];
+
+			} else {
+				u -= HN_LQRI_K[row][col] * error[col];
+			}
 		}
 
 		if (row < 3) {
@@ -806,7 +847,7 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 	_hnuter_lqri_acc_des += jerk_des * dt;
 	_hnuter_lqri_ang_acc_des += angular_jerk_des * dt;
 
-	constrainVector3f(_hnuter_lqri_acc_des, Vector3f{20.f, 20.f, 20.f});
+	constrainVector3f(_hnuter_lqri_acc_des, Vector3f{6.f, 6.f, 6.f});
 	constrainVector3f(_hnuter_lqri_ang_acc_des, Vector3f{20.f, 20.f, 10.f});
 
 	const matrix::Vector3f f_world = model.mass * (_hnuter_lqri_acc_des - gravity_vec);
@@ -844,6 +885,24 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 	constrainVector3f(tau_c, Vector3f{model.max_front_thrust * model.l1, model.max_tail_thrust * model.l2,
 					 model.max_front_thrust * model.l1});
 	tau_c(2) = math::constrain(tau_c(2), -0.5f, 0.5f);
+
+	if (_param_hn_lqri_debug.get() > 0 && now - _hnuter_lqri_debug_time > 1_s) {
+		PX4_INFO("HN LQRI err p %.2f %.2f %.2f | v %.2f %.2f %.2f | a %.2f %.2f %.2f",
+			 (double)pos_error(0), (double)pos_error(1), (double)pos_error(2),
+			 (double)vel_error(0), (double)vel_error(1), (double)vel_error(2),
+			 (double)acc_error(0), (double)acc_error(1), (double)acc_error(2));
+		PX4_INFO("HN LQRI cmd jerk %.2f %.2f %.2f | acc %.2f %.2f %.2f | f %.2f %.2f %.2f",
+			 (double)jerk_des(0), (double)jerk_des(1), (double)jerk_des(2),
+			 (double)_hnuter_lqri_acc_des(0), (double)_hnuter_lqri_acc_des(1), (double)_hnuter_lqri_acc_des(2),
+			 (double)f_body(0), (double)f_body(1), (double)f_body(2));
+		PX4_INFO("HN LQRI att eR %.3f %.3f %.3f | werr %.3f %.3f %.3f | ajerk %.2f %.2f %.2f | tau %.3f %.3f %.3f",
+			 (double)e_R(0), (double)e_R(1), (double)e_R(2),
+			 (double)omega_error(0), (double)omega_error(1), (double)omega_error(2),
+			 (double)angular_jerk_des(0), (double)angular_jerk_des(1), (double)angular_jerk_des(2),
+			 (double)tau_c(0), (double)tau_c(1), (double)tau_c(2));
+		_hnuter_lqri_debug_time = now;
+	}
+
 	return true;
 }
 

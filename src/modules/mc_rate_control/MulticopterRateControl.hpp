@@ -179,6 +179,8 @@ private:
 	bool _hnuter_prev_landed{true};
 	bool _hnuter_lqri_fallback_warned{false};
 	hrt_abstime _hnuter_armed_time{0};
+	hrt_abstime _hnuter_lqri_debug_time{0};
+	hrt_abstime _hnuter_lqri_blend_debug_time{0};
 
 	DEFINE_PARAMETERS(
 		(ParamFloat<px4::params::MC_ROLLRATE_P>) _param_mc_rollrate_p,
@@ -219,6 +221,9 @@ private:
 		(ParamFloat<px4::params::HN_LQRI_ATT_SCL>) _param_hn_lqri_att_scl,
 		(ParamFloat<px4::params::HN_LQRI_RATE_SCL>) _param_hn_lqri_rate_scl,
 		(ParamFloat<px4::params::HN_LQRI_JERK_LIM>) _param_hn_lqri_jerk_lim,
-		(ParamFloat<px4::params::HN_LQRI_AJ_LIM>) _param_hn_lqri_aj_lim
+		(ParamFloat<px4::params::HN_LQRI_AJ_LIM>) _param_hn_lqri_aj_lim,
+		(ParamFloat<px4::params::HN_LQRI_F_BLEND>) _param_hn_lqri_f_blend,
+		(ParamFloat<px4::params::HN_LQRI_T_BLEND>) _param_hn_lqri_t_blend,
+		(ParamInt<px4::params::HN_LQRI_DEBUG>) _param_hn_lqri_debug
 	)
 };
