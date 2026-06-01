@@ -63,9 +63,20 @@
 #include <uORB/topics/vehicle_thrust_setpoint.h>
 #include <uORB/topics/vehicle_torque_setpoint.h>
 #include <uORB/topics/trajectory_setpoint.h>
+#include <uORB/topics/vehicle_acceleration.h>
 #include <uORB/topics/vehicle_odometry.h>
 
 using namespace time_literals;
+
+struct HnuterModelParams {
+	float mass;
+	matrix::Vector3f inertia;
+	float gravity;
+	float l1;
+	float l2;
+	float max_front_thrust;
+	float max_tail_thrust;
+};
 
 class MulticopterRateControl : public ModuleBase<MulticopterRateControl>, public ModuleParams, public px4::WorkItem
 {
@@ -98,6 +109,12 @@ private:
 				 const vehicle_odometry_s &odom, const vehicle_attitude_s &att,
 				 const trajectory_setpoint_s &traj_sp, const vehicle_attitude_setpoint_s &att_sp,
 				 bool have_att_sp, matrix::Vector3f &f_body, matrix::Vector3f &tau_c);
+	bool runHnuterLqriControl(const vehicle_angular_velocity_s &angular_velocity, float dt, const matrix::Vector3f &rates,
+				  const vehicle_odometry_s &odom, const vehicle_attitude_s &att,
+				  const trajectory_setpoint_s &traj_sp, const vehicle_attitude_setpoint_s &att_sp,
+				  const vehicle_acceleration_s &accel, bool have_att_sp,
+				  matrix::Vector3f &f_body, matrix::Vector3f &tau_c);
+	void resetHnuterControllerState();
 
 	RateControl _rate_control; ///< class for rate control calculations
 
@@ -112,6 +129,7 @@ private:
 	uORB::Subscription _vehicle_attitude_sub{ORB_ID(vehicle_attitude)};
 	uORB::Subscription _vehicle_attitude_setpoint_sub{ORB_ID(vehicle_attitude_setpoint)};
 	uORB::Subscription _trajectory_setpoint_sub{ORB_ID(trajectory_setpoint)};
+	uORB::Subscription _vehicle_acceleration_sub{ORB_ID(vehicle_acceleration)};
 
 	uORB::SubscriptionInterval _parameter_update_sub{ORB_ID(parameter_update), 1_s};
 
@@ -150,8 +168,13 @@ private:
 
 	matrix::Vector3f _hnuter_integral_pos_error{};
 	matrix::Vector3f _hnuter_integral_e_R{};
+	matrix::Vector3f _hnuter_lqri_integral_pos_error{};
+	matrix::Vector3f _hnuter_lqri_integral_e_R{};
+	matrix::Vector3f _hnuter_lqri_acc_des{};
+	matrix::Vector3f _hnuter_lqri_ang_acc_des{};
 	matrix::Vector2f _hnuter_xy_lock_position{};
 	bool _hnuter_xy_lock_initialized{false};
+	bool _hnuter_lqri_initialized{false};
 	bool _hnuter_prev_armed{false};
 	bool _hnuter_prev_landed{true};
 	bool _hnuter_lqri_fallback_warned{false};
@@ -190,6 +213,12 @@ private:
 
 		(ParamBool<px4::params::MC_BAT_SCALE_EN>) _param_mc_bat_scale_en,
 
-		(ParamInt<px4::params::HN_CTRL_MODE>) _param_hn_ctrl_mode
+		(ParamInt<px4::params::HN_CTRL_MODE>) _param_hn_ctrl_mode,
+		(ParamFloat<px4::params::HN_LQRI_XY_SCL>) _param_hn_lqri_xy_scl,
+		(ParamFloat<px4::params::HN_LQRI_Z_SCL>) _param_hn_lqri_z_scl,
+		(ParamFloat<px4::params::HN_LQRI_ATT_SCL>) _param_hn_lqri_att_scl,
+		(ParamFloat<px4::params::HN_LQRI_RATE_SCL>) _param_hn_lqri_rate_scl,
+		(ParamFloat<px4::params::HN_LQRI_JERK_LIM>) _param_hn_lqri_jerk_lim,
+		(ParamFloat<px4::params::HN_LQRI_AJ_LIM>) _param_hn_lqri_aj_lim
 	)
 };

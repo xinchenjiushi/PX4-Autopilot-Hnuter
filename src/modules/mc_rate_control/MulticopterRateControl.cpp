@@ -43,6 +43,51 @@ using namespace matrix;
 using namespace time_literals;
 using math::radians;
 
+namespace
+{
+HnuterModelParams hnuterModelParams()
+{
+	HnuterModelParams model{};
+	model.mass = 4.5f;
+	model.inertia = Vector3f{0.076945537f, 0.076945537f, 0.12824256f};
+	model.gravity = 9.81f;
+	model.l1 = 0.33f;
+	model.l2 = 0.664f;
+	model.max_front_thrust = 85.48f * 2.0f;
+	model.max_tail_thrust = 85.48f;
+	return model;
+}
+
+void fillHnuterTrajectorySetpoint(const trajectory_setpoint_s &traj_sp, const Vector3f &pos,
+				  Vector3f &pos_sp, Vector3f &vel_sp, Vector3f &acc_ff)
+{
+	pos_sp = pos;
+	vel_sp.setZero();
+	acc_ff.setZero();
+
+	for (int i = 0; i < 3; i++) {
+		if (PX4_ISFINITE(traj_sp.position[i])) {
+			pos_sp(i) = traj_sp.position[i];
+		}
+
+		if (PX4_ISFINITE(traj_sp.velocity[i])) {
+			vel_sp(i) = traj_sp.velocity[i];
+		}
+
+		if (PX4_ISFINITE(traj_sp.acceleration[i])) {
+			acc_ff(i) = traj_sp.acceleration[i];
+		}
+	}
+}
+
+void constrainVector3f(Vector3f &v, const Vector3f &limit)
+{
+	for (int i = 0; i < 3; i++) {
+		v(i) = math::constrain(v(i), -limit(i), limit(i));
+	}
+}
+}
+
 MulticopterRateControl::MulticopterRateControl(bool vtol) :
 	ModuleParams(nullptr),
 	WorkItem(MODULE_NAME, px4::wq_configurations::rate_ctrl),
@@ -298,16 +343,16 @@ bool MulticopterRateControl::runHnuterControl(const vehicle_angular_velocity_s &
 	vehicle_attitude_s att{};
 	trajectory_setpoint_s traj_sp{};
 	vehicle_attitude_setpoint_s att_sp{};
+	vehicle_acceleration_s accel{};
 
 	const bool have_odom = _vehicle_odometry_sub.copy(&odom);
 	const bool have_att = _vehicle_attitude_sub.copy(&att);
 	const bool have_traj = _trajectory_setpoint_sub.copy(&traj_sp);
 	const bool have_att_sp = _vehicle_attitude_setpoint_sub.copy(&att_sp);
+	const bool have_accel = _vehicle_acceleration_sub.copy(&accel);
 
 	if (!_vehicle_control_mode.flag_armed || !have_odom || !have_att || !have_traj) {
-		_hnuter_integral_pos_error.setZero();
-		_hnuter_integral_e_R.setZero();
-		_hnuter_xy_lock_initialized = false;
+		resetHnuterControllerState();
 		_hnuter_prev_armed = false;
 		_hnuter_prev_landed = _landed;
 		_hnuter_armed_time = 0;
@@ -336,9 +381,7 @@ bool MulticopterRateControl::runHnuterControl(const vehicle_angular_velocity_s &
 
 	if (_vehicle_control_mode.flag_armed && !_hnuter_prev_armed) {
 		_hnuter_armed_time = now;
-		_hnuter_xy_lock_initialized = false;
-		_hnuter_integral_pos_error.setZero();
-		_hnuter_integral_e_R.setZero();
+		resetHnuterControllerState();
 	}
 
 	if (_hnuter_armed_time == 0) {
@@ -351,37 +394,52 @@ bool MulticopterRateControl::runHnuterControl(const vehicle_angular_velocity_s &
 	matrix::Vector3f f_body{};
 	matrix::Vector3f tau_c{};
 	const int32_t hn_ctrl_mode = _param_hn_ctrl_mode.get();
+	bool control_ok = false;
 
 	if (hn_ctrl_mode == 0) {
 		_hnuter_lqri_fallback_warned = false;
+		control_ok = runHnuterPidControl(angular_velocity, dt, rates, odom, att, traj_sp, att_sp, have_att_sp,
+						 f_body, tau_c);
+
+	} else if (hn_ctrl_mode == 1 && have_accel) {
+		_hnuter_lqri_fallback_warned = false;
+		control_ok = runHnuterLqriControl(angular_velocity, dt, rates, odom, att, traj_sp, att_sp, accel, have_att_sp,
+						  f_body, tau_c);
+
+	} else if (hn_ctrl_mode == 1) {
+		if (!_hnuter_lqri_fallback_warned) {
+			PX4_WARN("HN_CTRL_MODE 1 needs vehicle_acceleration, falling back to PID");
+			_hnuter_lqri_fallback_warned = true;
+		}
+
+		control_ok = runHnuterPidControl(angular_velocity, dt, rates, odom, att, traj_sp, att_sp, have_att_sp,
+						 f_body, tau_c);
 
 	} else {
 		if (!_hnuter_lqri_fallback_warned) {
-			PX4_WARN("HN_CTRL_MODE %ld not implemented yet, falling back to PID", static_cast<long>(hn_ctrl_mode));
+			PX4_WARN("HN_CTRL_MODE 2 differential allocation not ready, falling back to PID");
 			_hnuter_lqri_fallback_warned = true;
 		}
+
+		control_ok = runHnuterPidControl(angular_velocity, dt, rates, odom, att, traj_sp, att_sp, have_att_sp,
+						 f_body, tau_c);
 	}
 
-	if (!runHnuterPidControl(angular_velocity, dt, rates, odom, att, traj_sp, att_sp, have_att_sp, f_body, tau_c)) {
+	if (!control_ok) {
 		return true;
 	}
 
 	vehicle_thrust_setpoint_s vehicle_thrust_setpoint{};
 	vehicle_torque_setpoint_s vehicle_torque_setpoint{};
 
-	const float mass = 4.5f;
-	const float gravity = 9.81f;
-	const float max_thrust_per_arm = 85.48f * 2.0f;
-	const float max_tail_thrust = 85.48f;
-	const float l1 = 0.33f;
-	const float l2 = 0.664f;
+	const HnuterModelParams model = hnuterModelParams();
 
-	vehicle_thrust_setpoint.xyz[0] = f_body(0) / max_thrust_per_arm;
-	vehicle_thrust_setpoint.xyz[1] = f_body(1) / max_thrust_per_arm;
-	vehicle_thrust_setpoint.xyz[2] = f_body(2) / (mass * gravity * 2.0f);
-	vehicle_torque_setpoint.xyz[0] = tau_c(0) / (max_thrust_per_arm * l1);
-	vehicle_torque_setpoint.xyz[1] = -tau_c(1) / (max_tail_thrust * l2);
-	vehicle_torque_setpoint.xyz[2] = tau_c(2) / (max_thrust_per_arm * l1);
+	vehicle_thrust_setpoint.xyz[0] = f_body(0) / model.max_front_thrust;
+	vehicle_thrust_setpoint.xyz[1] = f_body(1) / model.max_front_thrust;
+	vehicle_thrust_setpoint.xyz[2] = f_body(2) / (model.mass * model.gravity * 2.0f);
+	vehicle_torque_setpoint.xyz[0] = tau_c(0) / (model.max_front_thrust * model.l1);
+	vehicle_torque_setpoint.xyz[1] = -tau_c(1) / (model.max_tail_thrust * model.l2);
+	vehicle_torque_setpoint.xyz[2] = tau_c(2) / (model.max_front_thrust * model.l1);
 
 	vehicle_thrust_setpoint.timestamp_sample = angular_velocity.timestamp_sample;
 	vehicle_thrust_setpoint.timestamp = hrt_absolute_time();
@@ -401,29 +459,15 @@ bool MulticopterRateControl::runHnuterPidControl(const vehicle_angular_velocity_
 		matrix::Vector3f &f_body, matrix::Vector3f &tau_c)
 {
 	const hrt_abstime now = angular_velocity.timestamp_sample;
-	const float mass = 4.5f;
-	const float gravity = 9.81f;
+	const HnuterModelParams model = hnuterModelParams();
 
 	const matrix::Vector3f pos{odom.position};
 	const matrix::Vector3f vel{odom.velocity};
 
-	matrix::Vector3f pos_sp{pos};
+	matrix::Vector3f pos_sp{};
 	matrix::Vector3f vel_sp{};
 	matrix::Vector3f acc_ff{};
-
-	for (int i = 0; i < 3; i++) {
-		if (PX4_ISFINITE(traj_sp.position[i])) {
-			pos_sp(i) = traj_sp.position[i];
-		}
-
-		if (PX4_ISFINITE(traj_sp.velocity[i])) {
-			vel_sp(i) = traj_sp.velocity[i];
-		}
-
-		if (PX4_ISFINITE(traj_sp.acceleration[i])) {
-			acc_ff(i) = traj_sp.acceleration[i];
-		}
-	}
+	fillHnuterTrajectorySetpoint(traj_sp, pos, pos_sp, vel_sp, acc_ff);
 
 	const float takeoff_tilt_suppress_time_s = 1.f;
 	const float takeoff_xy_lock_time_s = 3.f;
@@ -486,8 +530,8 @@ bool MulticopterRateControl::runHnuterPidControl(const vehicle_angular_velocity_
 	acc_des(2) = math::constrain(acc_des(2), -max_acc_z, max_acc_z);
 
 	const Dcmf R{Quatf(att.q)};
-	const matrix::Vector3f gravity_vec{0.f, 0.f, gravity};
-	const matrix::Vector3f f_world = mass * (acc_des - gravity_vec);
+	const matrix::Vector3f gravity_vec{0.f, 0.f, model.gravity};
+	const matrix::Vector3f f_world = model.mass * (acc_des - gravity_vec);
 	f_body = R.transpose() * f_world;
 
 	if (tilt_suppress_active) {
@@ -566,6 +610,239 @@ bool MulticopterRateControl::runHnuterPidControl(const vehicle_angular_velocity_
 	const matrix::Vector3f omega_error = rates - R.transpose() * R_des * target_attitude_rate;
 
 	tau_c = -KR.emult(e_R) - KI.emult(_hnuter_integral_e_R) - Domega.emult(omega_error);
+	tau_c(2) = math::constrain(tau_c(2), -0.5f, 0.5f);
+	return true;
+}
+
+void MulticopterRateControl::resetHnuterControllerState()
+{
+	_hnuter_integral_pos_error.setZero();
+	_hnuter_integral_e_R.setZero();
+	_hnuter_lqri_integral_pos_error.setZero();
+	_hnuter_lqri_integral_e_R.setZero();
+	_hnuter_lqri_acc_des.setZero();
+	_hnuter_lqri_ang_acc_des.setZero();
+	_hnuter_xy_lock_initialized = false;
+	_hnuter_lqri_initialized = false;
+}
+
+bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity_s &angular_velocity, float dt,
+		const matrix::Vector3f &rates, const vehicle_odometry_s &odom, const vehicle_attitude_s &att,
+		const trajectory_setpoint_s &traj_sp, const vehicle_attitude_setpoint_s &att_sp,
+		const vehicle_acceleration_s &accel, bool have_att_sp, matrix::Vector3f &f_body, matrix::Vector3f &tau_c)
+{
+	static constexpr float HN_LQRI_K[6][24] = {
+		{ 2.4f,  0.f,   0.f,   0.25f,  0.f,   0.f,  2.1f,  0.f,   0.f,  1.2f,  0.f,   0.f,
+		   0.f,   0.f,   0.f,   0.f,    0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f },
+		{  0.f,  2.4f,  0.f,   0.f,    0.25f, 0.f,   0.f,  2.1f,  0.f,   0.f,  1.2f,  0.f,
+		   0.f,   0.f,   0.f,   0.f,    0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f },
+		{  0.f,   0.f,  4.0f,  0.f,    0.f,   0.55f, 0.f,   0.f,  3.0f,  0.f,   0.f,  1.6f,
+		   0.f,   0.f,   0.f,   0.f,    0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f },
+		{  0.f,   0.f,   0.f,   0.f,    0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,
+		  5.0f,  0.f,   0.f,  0.3f,   0.f,   0.f,  2.6f,  0.f,   0.f,  0.8f,  0.f,   0.f },
+		{  0.f,   0.f,   0.f,   0.f,    0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,
+		   0.f,  5.0f,  0.f,   0.f,   0.3f,  0.f,   0.f,  2.6f,  0.f,   0.f,  0.8f,  0.f },
+		{  0.f,   0.f,   0.f,   0.f,    0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,
+		   0.f,   0.f,  3.0f,  0.f,    0.f,   0.15f, 0.f,   0.f,  1.8f,  0.f,   0.f,  0.6f }
+	};
+
+	const hrt_abstime now = angular_velocity.timestamp_sample;
+	const HnuterModelParams model = hnuterModelParams();
+
+	const matrix::Vector3f pos{odom.position};
+	const matrix::Vector3f vel{odom.velocity};
+
+	matrix::Vector3f pos_sp{};
+	matrix::Vector3f vel_sp{};
+	matrix::Vector3f acc_ff{};
+	fillHnuterTrajectorySetpoint(traj_sp, pos, pos_sp, vel_sp, acc_ff);
+
+	const float takeoff_tilt_suppress_time_s = 1.f;
+	const float takeoff_xy_lock_time_s = 3.f;
+	const float xy_lock_kp_scale = 0.8f;
+	const float takeoff_tilt_limit_rad = math::radians(20.f);
+	const float xy_lock_tilt_limit_rad = math::radians(30.f);
+	const float default_tilt_limit_rad = math::radians(45.f);
+
+	const float time_since_armed_s = (_hnuter_armed_time != 0) ? math::constrain(((now - _hnuter_armed_time) * 1e-6f), 0.f,
+					    100.f) : 100.f;
+
+	const bool tilt_suppress_active = time_since_armed_s < takeoff_tilt_suppress_time_s;
+	const bool xy_lock_active = (time_since_armed_s >= takeoff_tilt_suppress_time_s) && (time_since_armed_s < takeoff_xy_lock_time_s);
+
+	if (xy_lock_active) {
+		if (!_hnuter_xy_lock_initialized) {
+			_hnuter_xy_lock_position = pos.xy();
+			_hnuter_xy_lock_initialized = true;
+		}
+
+		pos_sp(0) = _hnuter_xy_lock_position(0);
+		pos_sp(1) = _hnuter_xy_lock_position(1);
+	}
+
+	const Dcmf R{Quatf(att.q)};
+	const matrix::Vector3f gravity_vec{0.f, 0.f, model.gravity};
+	const matrix::Vector3f measured_acc_body{accel.xyz};
+	const matrix::Vector3f measured_acc_world = R * measured_acc_body + gravity_vec;
+
+	if (!_hnuter_lqri_initialized) {
+		_hnuter_lqri_acc_des = acc_ff;
+		_hnuter_lqri_ang_acc_des.setZero();
+		_hnuter_lqri_initialized = true;
+	}
+
+	const matrix::Vector3f pos_error = pos - pos_sp;
+	const matrix::Vector3f vel_error = vel - vel_sp;
+	const matrix::Vector3f acc_error = measured_acc_world - _hnuter_lqri_acc_des;
+
+	_hnuter_lqri_integral_pos_error += pos_error * dt;
+	_hnuter_lqri_integral_pos_error(0) = math::constrain(_hnuter_lqri_integral_pos_error(0), -1.f, 1.f);
+	_hnuter_lqri_integral_pos_error(1) = math::constrain(_hnuter_lqri_integral_pos_error(1), -1.f, 1.f);
+	_hnuter_lqri_integral_pos_error(2) = math::constrain(_hnuter_lqri_integral_pos_error(2), -2.f, 2.f);
+
+	Dcmf R_des{};
+	bool r_des_valid = false;
+	float yaw_rate_sp = 0.f;
+
+	const bool use_external_attitude_sp = _vehicle_control_mode.flag_control_offboard_enabled
+					      && !_vehicle_control_mode.flag_control_position_enabled
+					      && !_vehicle_control_mode.flag_control_velocity_enabled
+					      && !_vehicle_control_mode.flag_control_altitude_enabled;
+
+	if (have_att_sp && use_external_attitude_sp) {
+		const Quatf q_d{att_sp.q_d};
+
+		if (q_d.isAllFinite()) {
+			R_des = Dcmf{q_d};
+			r_des_valid = true;
+		}
+
+		if (PX4_ISFINITE(att_sp.yaw_sp_move_rate)) {
+			yaw_rate_sp = att_sp.yaw_sp_move_rate;
+		}
+	}
+
+	if (!r_des_valid) {
+		const Eulerf euler_cur{R};
+		float yaw_sp = euler_cur.psi();
+
+		if (PX4_ISFINITE(traj_sp.yaw)) {
+			yaw_sp = traj_sp.yaw;
+		}
+
+		R_des = Dcmf{Eulerf{0.f, 0.f, yaw_sp}};
+		r_des_valid = true;
+
+		if (PX4_ISFINITE(traj_sp.yawspeed)) {
+			yaw_rate_sp = traj_sp.yawspeed;
+		}
+	}
+
+	const matrix::Matrix3f e_rm = 0.5f * (R_des.transpose() * R - R.transpose() * R_des);
+	const matrix::Vector3f e_R{e_rm(2, 1), e_rm(0, 2), e_rm(1, 0)};
+
+	_hnuter_lqri_integral_e_R += e_R * dt;
+	_hnuter_lqri_integral_e_R(0) = math::constrain(_hnuter_lqri_integral_e_R(0), -1.5f, 1.5f);
+	_hnuter_lqri_integral_e_R(1) = math::constrain(_hnuter_lqri_integral_e_R(1), -1.5f, 1.5f);
+	_hnuter_lqri_integral_e_R(2) = math::constrain(_hnuter_lqri_integral_e_R(2), -1.5f, 1.5f);
+
+	const matrix::Vector3f target_attitude_rate{0.f, 0.f, yaw_rate_sp};
+	const matrix::Vector3f omega_sp = R.transpose() * R_des * target_attitude_rate;
+	const matrix::Vector3f omega_error = rates - omega_sp;
+	const matrix::Vector3f angular_accel{angular_velocity.xyz_derivative};
+	const matrix::Vector3f angular_accel_error = angular_accel - _hnuter_lqri_ang_acc_des;
+
+	float error[24] {};
+
+	for (int i = 0; i < 3; i++) {
+		error[i] = pos_error(i);
+		error[i + 3] = _hnuter_lqri_integral_pos_error(i);
+		error[i + 6] = vel_error(i);
+		error[i + 9] = acc_error(i);
+		error[i + 12] = e_R(i);
+		error[i + 15] = _hnuter_lqri_integral_e_R(i);
+		error[i + 18] = omega_error(i);
+		error[i + 21] = angular_accel_error(i);
+	}
+
+	matrix::Vector3f jerk_des{};
+	matrix::Vector3f angular_jerk_des{};
+
+	for (int row = 0; row < 6; row++) {
+		float u = 0.f;
+
+		for (int col = 0; col < 24; col++) {
+			u -= HN_LQRI_K[row][col] * error[col];
+		}
+
+		if (row < 3) {
+			jerk_des(row) = u;
+
+		} else {
+			angular_jerk_des(row - 3) = u;
+		}
+	}
+
+	if (xy_lock_active) {
+		jerk_des(0) *= xy_lock_kp_scale;
+		jerk_des(1) *= xy_lock_kp_scale;
+	}
+
+	const float xy_scale = math::constrain(_param_hn_lqri_xy_scl.get(), 0.f, 2.f);
+	const float z_scale = math::constrain(_param_hn_lqri_z_scl.get(), 0.f, 2.f);
+	const float att_scale = math::constrain(_param_hn_lqri_att_scl.get(), 0.f, 2.f);
+	const float rate_scale = math::constrain(_param_hn_lqri_rate_scl.get(), 0.f, 2.f);
+	const float jerk_limit = math::max(_param_hn_lqri_jerk_lim.get(), 0.1f);
+	const float angular_jerk_limit = math::max(_param_hn_lqri_aj_lim.get(), 0.1f);
+
+	jerk_des(0) *= xy_scale;
+	jerk_des(1) *= xy_scale;
+	jerk_des(2) *= z_scale;
+	angular_jerk_des *= att_scale * rate_scale;
+
+	constrainVector3f(jerk_des, Vector3f{jerk_limit, jerk_limit, jerk_limit});
+	constrainVector3f(angular_jerk_des, Vector3f{angular_jerk_limit, angular_jerk_limit, angular_jerk_limit});
+
+	_hnuter_lqri_acc_des += jerk_des * dt;
+	_hnuter_lqri_ang_acc_des += angular_jerk_des * dt;
+
+	constrainVector3f(_hnuter_lqri_acc_des, Vector3f{20.f, 20.f, 20.f});
+	constrainVector3f(_hnuter_lqri_ang_acc_des, Vector3f{20.f, 20.f, 10.f});
+
+	const matrix::Vector3f f_world = model.mass * (_hnuter_lqri_acc_des - gravity_vec);
+	f_body = R.transpose() * f_world;
+
+	if (tilt_suppress_active) {
+		f_body(0) = 0.f;
+		f_body(1) = 0.f;
+	}
+
+	const float tilt_limit = tilt_suppress_active ? takeoff_tilt_limit_rad : (xy_lock_active ? xy_lock_tilt_limit_rad : default_tilt_limit_rad);
+	const float fz_abs = fabsf(f_body(2));
+
+	if (fz_abs > 1e-3f) {
+		const float max_xy = fz_abs * tanf(tilt_limit);
+		const float fxy_norm = f_body.xy().norm();
+
+		if (fxy_norm > max_xy && fxy_norm > 1e-5f) {
+			f_body(0) *= max_xy / fxy_norm;
+			f_body(1) *= max_xy / fxy_norm;
+		}
+
+	} else {
+		f_body(0) = 0.f;
+		f_body(1) = 0.f;
+	}
+
+	const matrix::Vector3f inertia = model.inertia;
+	const matrix::Vector3f angular_momentum{inertia(0) * rates(0), inertia(1) * rates(1), inertia(2) * rates(2)};
+	tau_c = Vector3f{inertia(0) * _hnuter_lqri_ang_acc_des(0),
+			 inertia(1) * _hnuter_lqri_ang_acc_des(1),
+			 inertia(2) * _hnuter_lqri_ang_acc_des(2)} + rates.cross(angular_momentum);
+
+	constrainVector3f(f_body, Vector3f{model.max_front_thrust, model.max_front_thrust, model.mass * model.gravity * 2.f});
+	constrainVector3f(tau_c, Vector3f{model.max_front_thrust * model.l1, model.max_tail_thrust * model.l2,
+					 model.max_front_thrust * model.l1});
 	tau_c(2) = math::constrain(tau_c(2), -0.5f, 0.5f);
 	return true;
 }
