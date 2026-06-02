@@ -683,7 +683,7 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 		{  0.f,   0.f,   0.f,   0.f,    0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,
 		   0.f,  24.0f, 0.f,   0.f,   0.8f,  0.f,   0.f,  18.0f, 0.f,   0.f,  4.0f,  0.f },
 		{  0.f,   0.f,   0.f,   0.f,    0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,
-		   0.f,   0.f, 14.0f,  0.f,    0.f,   0.4f,  0.f,   0.f, 11.0f,  0.f,   0.f,  3.0f }
+		   0.f,   0.f, 16.0f,  0.f,    0.f,   0.4f,  0.f,   0.f, 14.0f,  0.f,   0.f,  0.6f }
 	};
 
 	const hrt_abstime now = angular_velocity.timestamp_sample;

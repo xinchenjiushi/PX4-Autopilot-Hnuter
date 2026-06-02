@@ -500,15 +500,15 @@ PARAM_DEFINE_FLOAT(HN_LQRI_F_BLEND, 1.0f);
  * HNUTER LQRI torque blend
  *
  * Blends LQRI torque with the PID baseline in HN_CTRL_MODE=1. 0 keeps PID
- * torque, 1 uses pure LQRI torque. The default keeps PID attitude stabilization
- * because the first flight test showed roll instability with full LQRI torque.
+ * torque, 1 uses pure LQRI torque. The default uses pure LQRI torque after the
+ * low-altitude SITL checks with the stabilized angular acceleration state.
  *
  * @min 0.0
  * @max 1.0
  * @decimal 2
  * @group Multicopter Rate Control
  */
-PARAM_DEFINE_FLOAT(HN_LQRI_T_BLEND, 0.0f);
+PARAM_DEFINE_FLOAT(HN_LQRI_T_BLEND, 1.0f);
 
 /**
  * HNUTER LQRI debug output
