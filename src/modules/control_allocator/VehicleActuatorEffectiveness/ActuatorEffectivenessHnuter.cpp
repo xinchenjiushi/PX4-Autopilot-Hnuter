@@ -75,6 +75,16 @@ static float thrustToNormalizedBidirectionalMotorControl(float thrust, float mot
 	return (thrust > 0.f) ? math::constrain(control, 0.f, 1.f) : math::constrain(-control, -1.f, 0.f);
 }
 
+static float slewToward(float current, float target, float rate_limit, float dt)
+{
+	if (dt <= 0.f || rate_limit <= 0.f) {
+		return target;
+	}
+
+	const float max_delta = rate_limit * dt;
+	return math::constrain(target, current - max_delta, current + max_delta);
+}
+
 ActuatorEffectivenessHnuter::ActuatorEffectivenessHnuter(ModuleParams *parent)
 	: ModuleParams(parent),
 	  _mc_rotors(this, ActuatorEffectivenessRotors::AxisConfiguration::Configurable, true),
@@ -82,6 +92,7 @@ ActuatorEffectivenessHnuter::ActuatorEffectivenessHnuter(ModuleParams *parent)
 {
 	_param_sim_gz_ec_min1 = param_find("SIM_GZ_EC_MIN1");
 	_param_sim_gz_ec_max1 = param_find("SIM_GZ_EC_MAX1");
+	_param_hn_ctrl_mode = param_find("HN_CTRL_MODE");
 
 	updateParams();
 	setFlightPhase(FlightPhase::HOVER_FLIGHT);
@@ -104,6 +115,14 @@ void ActuatorEffectivenessHnuter::updateParams()
 
 		if (param_get(_param_sim_gz_ec_max1, &max_v) == 0) {
 			_sim_max_velocity = (float)max_v;
+		}
+	}
+
+	if (_param_hn_ctrl_mode != PARAM_INVALID) {
+		int32_t ctrl_mode = 0;
+
+		if (param_get(_param_hn_ctrl_mode, &ctrl_mode) == 0) {
+			_hn_ctrl_mode = ctrl_mode;
 		}
 	}
 }
@@ -188,6 +207,9 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 
 		_last_servo_update = 0;
 		_last_servo_sp.setZero();
+		_last_differential_update = 0;
+		_differential_allocation_state.setZero();
+		_differential_allocation_initialized = false;
 		_armed_time = 0;
 		_prev_armed = false;
 		return;
@@ -268,6 +290,58 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 	alpha2 = math::constrain(alpha2, -alpha_limit, alpha_limit);
 	theta1 = math::constrain(theta1, -theta_limit, theta_limit);
 	theta2 = math::constrain(theta2, -theta_limit, theta_limit);
+
+	const bool differential_allocation_active = _hn_ctrl_mode == 2;
+
+	if (differential_allocation_active) {
+		matrix::Vector<float, 7> actuator_target{};
+		actuator_target(0) = F2;
+		actuator_target(1) = F1;
+		actuator_target(2) = F3;
+		actuator_target(3) = alpha2;
+		actuator_target(4) = alpha1;
+		actuator_target(5) = theta2;
+		actuator_target(6) = theta1;
+
+		float differential_dt = 0.f;
+
+		if (_last_differential_update != 0) {
+			differential_dt = math::constrain((now - _last_differential_update) / 1e6f, 0.f, 0.2f);
+		}
+
+		if (!_differential_allocation_initialized || differential_dt <= 0.f) {
+			_differential_allocation_state = actuator_target;
+			_differential_allocation_initialized = true;
+
+		} else {
+			_differential_allocation_state(0) = slewToward(_differential_allocation_state(0), actuator_target(0),
+							  model.front_thrust_rate_limit_n_s, differential_dt);
+			_differential_allocation_state(1) = slewToward(_differential_allocation_state(1), actuator_target(1),
+							  model.front_thrust_rate_limit_n_s, differential_dt);
+			_differential_allocation_state(2) = slewToward(_differential_allocation_state(2), actuator_target(2),
+							  model.tail_thrust_rate_limit_n_s, differential_dt);
+
+			for (int i = 3; i < 7; i++) {
+				_differential_allocation_state(i) = slewToward(_differential_allocation_state(i), actuator_target(i),
+								      model.servo_rate_limit_rad_s, differential_dt);
+			}
+		}
+
+		_last_differential_update = now;
+
+		F2 = _differential_allocation_state(0);
+		F1 = _differential_allocation_state(1);
+		F3 = _differential_allocation_state(2);
+		alpha2 = _differential_allocation_state(3);
+		alpha1 = _differential_allocation_state(4);
+		theta2 = _differential_allocation_state(5);
+		theta1 = _differential_allocation_state(6);
+
+	} else {
+		_last_differential_update = 0;
+		_differential_allocation_state.setZero();
+		_differential_allocation_initialized = false;
+	}
 
 	const int num_rotors = _mc_rotors.geometry().num_rotors;
 	const int num_tilts = _tilts.count();

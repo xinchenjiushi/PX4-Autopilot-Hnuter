@@ -312,11 +312,12 @@ PARAM_DEFINE_FLOAT(MC_YAW_TQ_CUTOFF, 2.f);
  * Selects the HNUTER internal controller implementation. PID keeps the current
  * integrated controller behavior. LQRI force/torque replaces the PID force and
  * torque calculation while reusing the current HNUTER allocator. Differential
- * allocation is reserved for the second stage and currently falls back to PID.
+ * allocation uses the LQRI force/torque controller with actuator-state
+ * integration in the HNUTER allocator.
  *
  * @value 0 PID force/torque controller
  * @value 1 LQRI force/torque controller
- * @value 2 LQRI differential allocation
+ * @value 2 LQRI differential allocation (experimental)
  * @min 0
  * @max 2
  * @group Multicopter Rate Control

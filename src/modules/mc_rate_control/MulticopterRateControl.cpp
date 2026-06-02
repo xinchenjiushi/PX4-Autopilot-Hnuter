@@ -453,9 +453,23 @@ bool MulticopterRateControl::runHnuterControl(const vehicle_angular_velocity_s &
 		control_ok = runHnuterPidControl(angular_velocity, dt, rates, odom, att, traj_sp, att_sp, have_att_sp,
 						 f_body, tau_c);
 
+	} else if (hn_ctrl_mode == 2 && have_accel) {
+		_hnuter_lqri_fallback_warned = false;
+		control_ok = runHnuterLqriControl(angular_velocity, dt, rates, odom, att, traj_sp, att_sp, accel, have_att_sp,
+						  1.f, f_body, tau_c);
+
+	} else if (hn_ctrl_mode == 2) {
+		if (!_hnuter_lqri_fallback_warned) {
+			PX4_WARN("HN_CTRL_MODE 2 needs vehicle_acceleration, falling back to PID");
+			_hnuter_lqri_fallback_warned = true;
+		}
+
+		control_ok = runHnuterPidControl(angular_velocity, dt, rates, odom, att, traj_sp, att_sp, have_att_sp,
+						 f_body, tau_c);
+
 	} else {
 		if (!_hnuter_lqri_fallback_warned) {
-			PX4_WARN("HN_CTRL_MODE 2 differential allocation not ready, falling back to PID");
+			PX4_WARN("Unsupported HN_CTRL_MODE, falling back to PID");
 			_hnuter_lqri_fallback_warned = true;
 		}
 

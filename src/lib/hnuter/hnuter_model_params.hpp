@@ -57,6 +57,8 @@ struct ModelParams {
 	float max_allocated_tail_thrust;
 	float max_tilt_angle_rad;
 	float servo_rate_limit_rad_s;
+	float front_thrust_rate_limit_n_s;
+	float tail_thrust_rate_limit_n_s;
 };
 
 inline ModelParams modelParams()
@@ -75,6 +77,8 @@ inline ModelParams modelParams()
 	model.max_allocated_tail_thrust = 50.0f;
 	model.max_tilt_angle_rad = 1.57079632679f;
 	model.servo_rate_limit_rad_s = 50.0f;
+	model.front_thrust_rate_limit_n_s = 250.0f;
+	model.tail_thrust_rate_limit_n_s = 250.0f;
 	return model;
 }
 
