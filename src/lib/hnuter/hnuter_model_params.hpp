@@ -79,10 +79,10 @@ inline ModelParams modelParams()
 	model.max_allocated_tail_thrust = 50.0f;
 	model.max_tilt_angle_rad = 1.57079632679f;
 	model.servo_rate_limit_rad_s = 50.0f;
-	model.front_thrust_rate_limit_n_s = 250.0f;
-	model.tail_thrust_rate_limit_n_s = 250.0f;
-	model.differential_allocation_damping = 0.08f;
-	model.differential_allocation_gain = 1.0f;
+	model.front_thrust_rate_limit_n_s = 1000.0f;
+	model.tail_thrust_rate_limit_n_s = 800.0f;
+	model.differential_allocation_damping = 0.04f;
+	model.differential_allocation_gain = 1.4f;
 	return model;
 }
 

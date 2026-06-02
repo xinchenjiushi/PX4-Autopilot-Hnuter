@@ -432,6 +432,7 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 
 			for (int i = 0; i < 7; i++) {
 				augmented(i + 6, i) = damping;
+				augmented_error(i + 6) = damping * (actuator_target(i) - _differential_allocation_state(i));
 			}
 
 			matrix::Matrix<float, 7, 13> augmented_inverse{};
