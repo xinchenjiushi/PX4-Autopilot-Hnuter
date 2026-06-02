@@ -7,7 +7,7 @@ The controller code uses the paper's 24-state error layout:
 
 This script solves six independent continuous-time LQR problems for the four
 state chain [error, integral(error), error_rate, error_acceleration] with jerk
-as the virtual input. It prints a C++ `HN_LQRI_K[6][24]` table. Without
+as the virtual input. It prints a C++ 6x24 gain table. Without
 `--care`, it prints the tuned defaults currently used by the firmware.
 """
 
@@ -93,7 +93,7 @@ def print_cpp_table(gain, args):
         "// HNUTER model reference: "
         f"mass={args.mass:.3f} kg, inertia=({args.jxx:.9f}, {args.jyy:.9f}, {args.jzz:.9f}) kg*m^2"
     )
-    print("static constexpr float HN_LQRI_K[6][24] = {")
+    print(f"static constexpr float {args.symbol}[6][24] = {{")
 
     for row in range(6):
         formatted = []
@@ -112,6 +112,7 @@ def print_cpp_table(gain, args):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--care", action="store_true", help="solve CARE using scipy instead of printing tuned defaults")
+    parser.add_argument("--symbol", default="LQRI_K", help="C++ symbol name for the generated gain table")
     parser.add_argument("--mass", type=float, default=4.5, help="HNUTER mass, emitted as reference metadata")
     parser.add_argument("--jxx", type=float, default=0.076945537, help="HNUTER roll inertia, emitted as reference metadata")
     parser.add_argument("--jyy", type=float, default=0.076945537, help="HNUTER pitch inertia, emitted as reference metadata")

@@ -33,6 +33,7 @@
 
 #include "MulticopterRateControl.hpp"
 
+#include <lib/hnuter/hnuter_lqri_gain.hpp>
 #include <drivers/drv_hrt.h>
 #include <circuit_breaker/circuit_breaker.h>
 #include <mathlib/math/Limits.hpp>
@@ -673,21 +674,6 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 		const vehicle_acceleration_s &accel, bool have_att_sp, float torque_blend,
 		matrix::Vector3f &f_body, matrix::Vector3f &tau_c)
 {
-	static constexpr float HN_LQRI_K[6][24] = {
-		{ 3.4f,  0.f,   0.f,   0.20f,  0.f,   0.f,  6.8f,  0.f,   0.f,  4.5f,  0.f,   0.f,
-		   0.f,   0.f,   0.f,   0.f,    0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f },
-		{  0.f,  3.4f,  0.f,   0.f,    0.20f, 0.f,   0.f,  6.8f,  0.f,   0.f,  4.5f,  0.f,
-		   0.f,   0.f,   0.f,   0.f,    0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f },
-		{  0.f,   0.f,  5.0f,  0.f,    0.f,   0.35f, 0.f,   0.f,  8.0f,  0.f,   0.f,  4.5f,
-		   0.f,   0.f,   0.f,   0.f,    0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f },
-		{  0.f,   0.f,   0.f,   0.f,    0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,
-		  24.0f, 0.f,   0.f,  0.8f,   0.f,   0.f,  18.0f, 0.f,   0.f,  4.0f,  0.f,   0.f },
-		{  0.f,   0.f,   0.f,   0.f,    0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,
-		   0.f,  24.0f, 0.f,   0.f,   0.8f,  0.f,   0.f,  18.0f, 0.f,   0.f,  4.0f,  0.f },
-		{  0.f,   0.f,   0.f,   0.f,    0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,
-		   0.f,   0.f, 16.0f,  0.f,    0.f,   0.4f,  0.f,   0.f, 14.0f,  0.f,   0.f,  0.6f }
-	};
-
 	const hrt_abstime now = angular_velocity.timestamp_sample;
 	const hnuter::ModelParams model = hnuter::modelParams();
 
@@ -845,10 +831,10 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 
 		for (int col = 0; col < 24; col++) {
 			if (row < 3) {
-				u += HN_LQRI_K[row][col] * error[col];
+				u += hnuter::LQRI_K[row][col] * error[col];
 
 			} else {
-				u -= HN_LQRI_K[row][col] * error[col];
+				u -= hnuter::LQRI_K[row][col] * error[col];
 			}
 		}
 
