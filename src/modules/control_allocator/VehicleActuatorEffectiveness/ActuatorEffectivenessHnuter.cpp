@@ -41,6 +41,7 @@
 
 #include "ActuatorEffectivenessHnuter.hpp"
 
+#include <lib/hnuter/hnuter_model_params.hpp>
 #include <px4_platform_common/log.h>
 #include <mathlib/math/Limits.hpp>
 
@@ -201,21 +202,14 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 	const bool takeoff_xy_lock_active = (time_since_armed_s >= takeoff_tilt_suppress_time_s)
 					    && (time_since_armed_s < takeoff_xy_lock_time_s);
 
-	const float l1 = 0.33f;
-	const float l2 = 0.664f;
-	const float r_x = 0.105f;
-	const float r_z = -0.013f;
-	const float max_thrust_per_arm = 85.48f * 2.0f;
-	const float max_tail_thrust = 85.48f;
-	const float mass = 4.5f;
-	const float gravity = 9.81f;
+	const hnuter::ModelParams model = hnuter::modelParams();
 
-	const float fx =  control_sp(3) * max_thrust_per_arm;
-	const float fy = -control_sp(4) * max_thrust_per_arm;
-	const float fz = -control_sp(5) * (mass * gravity * 2.0f);
-	const float tx =  control_sp(0) * (max_thrust_per_arm * l1);
-	const float ty =  control_sp(1) * (max_tail_thrust * l2);
-	const float tz = -control_sp(2) * (max_thrust_per_arm * l1);
+	const float fx =  control_sp(3) * model.max_front_thrust;
+	const float fy = -control_sp(4) * model.max_front_thrust;
+	const float fz = -control_sp(5) * (model.mass * model.gravity * 2.0f);
+	const float tx =  control_sp(0) * (model.max_front_thrust * model.l1);
+	const float ty =  control_sp(1) * (model.max_tail_thrust * model.l2);
+	const float tz = -control_sp(2) * (model.max_front_thrust * model.l1);
 
 	float W[6] {fx, fy, fz, tx, ty, tz};
 
@@ -224,20 +218,20 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 		W[1] = 0.f;
 	}
 
-	float u1 = W[0] / 2.0f - W[5] / (2.0f * l1);
-	float u4 = W[0] / 2.0f + W[5] / (2.0f * l1);
+	float u1 = W[0] / 2.0f - W[5] / (2.0f * model.l1);
+	float u4 = W[0] / 2.0f + W[5] / (2.0f * model.l1);
 
-	float Ty_parasitic = r_z * W[0] - r_x * W[2];
+	float Ty_parasitic = model.r_z * W[0] - model.r_x * W[2];
 	float Ty_comp = W[4] - Ty_parasitic;
-	float F3 = Ty_comp / (r_x + l2);
+	float F3 = Ty_comp / (model.r_x + model.l2);
 
 	float Fz_front = W[2] - F3;
 
-	float Tx_parasitic = - r_z * W[1];
+	float Tx_parasitic = - model.r_z * W[1];
 	float Tx_comp = W[3] - Tx_parasitic;
 
-	float u2 = Fz_front / 2.0f + Tx_comp / (2.0f * l1);
-	float u5 = Fz_front / 2.0f - Tx_comp / (2.0f * l1);
+	float u2 = Fz_front / 2.0f + Tx_comp / (2.0f * model.l1);
+	float u5 = Fz_front / 2.0f - Tx_comp / (2.0f * model.l1);
 
 	float u3 = -W[1] / 2.0f;
 	float u6 = -W[1] / 2.0f;
@@ -254,9 +248,9 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 	float theta1 = asinf(math::constrain(u3 / F1_safe, -0.99f, 0.99f));
 	float theta2 = asinf(math::constrain(u6 / F2_safe, -0.99f, 0.99f));
 
-	F1 = math::constrain(F1, 0.0f, 50.0f);
-	F2 = math::constrain(F2, 0.0f, 50.0f);
-	F3 = math::constrain(F3, -50.0f, 50.0f);
+	F1 = math::constrain(F1, 0.0f, model.max_allocated_front_thrust);
+	F2 = math::constrain(F2, 0.0f, model.max_allocated_front_thrust);
+	F3 = math::constrain(F3, -model.max_allocated_tail_thrust, model.max_allocated_tail_thrust);
 
 	float alpha_limit = math::radians(60.0f);
 	float theta_limit = math::radians(45.0f);
@@ -296,9 +290,7 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 		}
 	}
 
-	const float angle_max = M_PI_2_F;
-
-	const float servo_rate_limit_rad_s = 50.f;
+	const float angle_max = model.max_tilt_angle_rad;
 	float dt = 0.f;
 
 	if (_last_servo_update != 0) {
@@ -313,7 +305,7 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 		servo_sp(3) = math::constrain(theta1 / angle_max, -1.0f, 1.0f);
 
 		if (_last_servo_update != 0 && dt > 0.f) {
-			const float max_delta = (servo_rate_limit_rad_s * dt) / angle_max;
+			const float max_delta = (model.servo_rate_limit_rad_s * dt) / angle_max;
 
 			for (int i = 0; i < 4; i++) {
 				servo_sp(i) = math::constrain(servo_sp(i), _last_servo_sp(i) - max_delta, _last_servo_sp(i) + max_delta);

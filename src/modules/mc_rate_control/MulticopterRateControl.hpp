@@ -33,6 +33,7 @@
 
 #pragma once
 
+#include <lib/hnuter/hnuter_model_params.hpp>
 #include <lib/rate_control/rate_control.hpp>
 #include <lib/mathlib/math/filter/AlphaFilter.hpp>
 #include <lib/matrix/matrix/math.hpp>
@@ -67,16 +68,6 @@
 #include <uORB/topics/vehicle_odometry.h>
 
 using namespace time_literals;
-
-struct HnuterModelParams {
-	float mass;
-	matrix::Vector3f inertia;
-	float gravity;
-	float l1;
-	float l2;
-	float max_front_thrust;
-	float max_tail_thrust;
-};
 
 class MulticopterRateControl : public ModuleBase<MulticopterRateControl>, public ModuleParams, public px4::WorkItem
 {

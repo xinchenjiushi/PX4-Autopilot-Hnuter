@@ -45,19 +45,6 @@ using math::radians;
 
 namespace
 {
-HnuterModelParams hnuterModelParams()
-{
-	HnuterModelParams model{};
-	model.mass = 4.5f;
-	model.inertia = Vector3f{0.076945537f, 0.076945537f, 0.12824256f};
-	model.gravity = 9.81f;
-	model.l1 = 0.33f;
-	model.l2 = 0.664f;
-	model.max_front_thrust = 85.48f * 2.0f;
-	model.max_tail_thrust = 85.48f;
-	return model;
-}
-
 void fillHnuterTrajectorySetpoint(const trajectory_setpoint_s &traj_sp, const Vector3f &pos,
 				  Vector3f &pos_sp, Vector3f &vel_sp, Vector3f &acc_ff)
 {
@@ -482,7 +469,7 @@ bool MulticopterRateControl::runHnuterControl(const vehicle_angular_velocity_s &
 	vehicle_thrust_setpoint_s vehicle_thrust_setpoint{};
 	vehicle_torque_setpoint_s vehicle_torque_setpoint{};
 
-	const HnuterModelParams model = hnuterModelParams();
+	const hnuter::ModelParams model = hnuter::modelParams();
 
 	vehicle_thrust_setpoint.xyz[0] = f_body(0) / model.max_front_thrust;
 	vehicle_thrust_setpoint.xyz[1] = f_body(1) / model.max_front_thrust;
@@ -509,7 +496,7 @@ bool MulticopterRateControl::runHnuterPidControl(const vehicle_angular_velocity_
 		matrix::Vector3f &f_body, matrix::Vector3f &tau_c)
 {
 	const hrt_abstime now = angular_velocity.timestamp_sample;
-	const HnuterModelParams model = hnuterModelParams();
+	const hnuter::ModelParams model = hnuter::modelParams();
 
 	const matrix::Vector3f pos{odom.position};
 	const matrix::Vector3f vel{odom.velocity};
@@ -702,7 +689,7 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 	};
 
 	const hrt_abstime now = angular_velocity.timestamp_sample;
-	const HnuterModelParams model = hnuterModelParams();
+	const hnuter::ModelParams model = hnuter::modelParams();
 
 	const matrix::Vector3f pos{odom.position};
 	const matrix::Vector3f vel{odom.velocity};
