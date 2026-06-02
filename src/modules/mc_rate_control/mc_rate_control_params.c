@@ -395,7 +395,7 @@ PARAM_DEFINE_FLOAT(HN_LQRI_JERK_LIM, 1.5f);
  * @decimal 1
  * @group Multicopter Rate Control
  */
-PARAM_DEFINE_FLOAT(HN_LQRI_AJ_LIM, 12.0f);
+PARAM_DEFINE_FLOAT(HN_LQRI_AJ_LIM, 20.0f);
 
 /**
  * HNUTER LQRI horizontal acceleration offset limit
@@ -441,6 +441,34 @@ PARAM_DEFINE_FLOAT(HN_LQRI_ACC_Z, 2.0f);
 PARAM_DEFINE_FLOAT(HN_LQRI_LEAK, 1.0f);
 
 /**
+ * HNUTER LQRI acceleration feedback blend
+ *
+ * Blends filtered measured acceleration error into the LQRI acceleration state.
+ * 0 uses the internal jerk-integrated acceleration command error only, while 1
+ * uses filtered measured acceleration error as in the full LQRI state.
+ *
+ * @min 0.0
+ * @max 1.0
+ * @decimal 2
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_LQRI_ACC_FB, 0.15f);
+
+/**
+ * HNUTER LQRI derivative filter time constant
+ *
+ * First-order low-pass time constant for measured linear acceleration and
+ * angular acceleration before they enter the LQRI high-order error state.
+ *
+ * @min 0.0
+ * @max 0.5
+ * @unit s
+ * @decimal 2
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_LQRI_DER_TC, 0.08f);
+
+/**
  * HNUTER LQRI roll/pitch angular acceleration limit
  *
  * Maximum roll and pitch angular acceleration command that can be accumulated
@@ -452,7 +480,7 @@ PARAM_DEFINE_FLOAT(HN_LQRI_LEAK, 1.0f);
  * @decimal 1
  * @group Multicopter Rate Control
  */
-PARAM_DEFINE_FLOAT(HN_LQRI_AA_RP, 20.0f);
+PARAM_DEFINE_FLOAT(HN_LQRI_AA_RP, 35.0f);
 
 /**
  * HNUTER LQRI yaw angular acceleration limit
@@ -481,6 +509,21 @@ PARAM_DEFINE_FLOAT(HN_LQRI_AA_Y, 8.0f);
  * @group Multicopter Rate Control
  */
 PARAM_DEFINE_FLOAT(HN_LQRI_AA_LEAK, 1.2f);
+
+/**
+ * HNUTER LQRI angular acceleration tracking rate
+ *
+ * Pulls the jerk-integrated angular acceleration command toward the direct
+ * LQRI attitude/rate target. This keeps full LQRI torque responsive during
+ * takeoff and large attitude transients without using the PID torque output.
+ *
+ * @min 0.0
+ * @max 30.0
+ * @unit 1/s
+ * @decimal 1
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_LQRI_AA_TRK, 8.0f);
 
 /**
  * HNUTER LQRI force blend

@@ -172,6 +172,8 @@ private:
 	matrix::Vector3f _hnuter_lqri_integral_e_R{};
 	matrix::Vector3f _hnuter_lqri_acc_des{};
 	matrix::Vector3f _hnuter_lqri_ang_acc_des{};
+	matrix::Vector3f _hnuter_lqri_accel_world_filt{};
+	matrix::Vector3f _hnuter_lqri_ang_accel_filt{};
 	matrix::Vector2f _hnuter_xy_lock_position{};
 	bool _hnuter_xy_lock_initialized{false};
 	bool _hnuter_lqri_initialized{false};
@@ -225,9 +227,12 @@ private:
 		(ParamFloat<px4::params::HN_LQRI_ACC_XY>) _param_hn_lqri_acc_xy,
 		(ParamFloat<px4::params::HN_LQRI_ACC_Z>) _param_hn_lqri_acc_z,
 		(ParamFloat<px4::params::HN_LQRI_LEAK>) _param_hn_lqri_leak,
+		(ParamFloat<px4::params::HN_LQRI_ACC_FB>) _param_hn_lqri_acc_fb,
+		(ParamFloat<px4::params::HN_LQRI_DER_TC>) _param_hn_lqri_der_tc,
 		(ParamFloat<px4::params::HN_LQRI_AA_RP>) _param_hn_lqri_aa_rp,
 		(ParamFloat<px4::params::HN_LQRI_AA_Y>) _param_hn_lqri_aa_y,
 		(ParamFloat<px4::params::HN_LQRI_AA_LEAK>) _param_hn_lqri_aa_leak,
+		(ParamFloat<px4::params::HN_LQRI_AA_TRK>) _param_hn_lqri_aa_track,
 		(ParamFloat<px4::params::HN_LQRI_F_BLEND>) _param_hn_lqri_f_blend,
 		(ParamFloat<px4::params::HN_LQRI_T_BLEND>) _param_hn_lqri_t_blend,
 		(ParamInt<px4::params::HN_LQRI_DEBUG>) _param_hn_lqri_debug
