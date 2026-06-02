@@ -85,6 +85,78 @@ static float slewToward(float current, float target, float rate_limit, float dt)
 	return math::constrain(target, current - max_delta, current + max_delta);
 }
 
+static void constrainDifferentialAllocationState(matrix::Vector<float, 7> &state,
+		const hnuter::ModelParams &model, float alpha_limit, float theta_limit)
+{
+	state(0) = math::constrain(state(0), 0.f, model.max_allocated_front_thrust);
+	state(1) = math::constrain(state(1), 0.f, model.max_allocated_front_thrust);
+	state(2) = math::constrain(state(2), -model.max_allocated_tail_thrust, model.max_allocated_tail_thrust);
+	state(3) = math::constrain(state(3), -alpha_limit, alpha_limit);
+	state(4) = math::constrain(state(4), -alpha_limit, alpha_limit);
+	state(5) = math::constrain(state(5), -theta_limit, theta_limit);
+	state(6) = math::constrain(state(6), -theta_limit, theta_limit);
+}
+
+static matrix::Vector<float, 6> actuatorStateToWrench(const matrix::Vector<float, 7> &state,
+		const hnuter::ModelParams &model)
+{
+	const float F2 = state(0);
+	const float F1 = state(1);
+	const float F3 = state(2);
+	const float alpha2 = state(3);
+	const float alpha1 = state(4);
+	const float theta2 = state(5);
+	const float theta1 = state(6);
+
+	const float u1 = F1 * cosf(theta1) * sinf(alpha1);
+	const float u2 = F1 * cosf(theta1) * cosf(alpha1);
+	const float u3 = F1 * sinf(theta1);
+	const float u4 = F2 * cosf(theta2) * sinf(alpha2);
+	const float u5 = F2 * cosf(theta2) * cosf(alpha2);
+	const float u6 = F2 * sinf(theta2);
+
+	matrix::Vector<float, 6> wrench{};
+	wrench(0) = u1 + u4;
+	wrench(1) = -(u3 + u6);
+	wrench(2) = u2 + u5 + F3;
+	wrench(3) = model.l1 * (u2 - u5) - model.r_z * wrench(1);
+	wrench(5) = model.l1 * (u4 - u1);
+	wrench(4) = F3 * (model.r_x + model.l2) + model.r_z * wrench(0) - model.r_x * wrench(2);
+	return wrench;
+}
+
+static matrix::Matrix<float, 6, 7> numericalAllocationJacobian(const matrix::Vector<float, 7> &state,
+		const hnuter::ModelParams &model, float alpha_limit, float theta_limit)
+{
+	matrix::Matrix<float, 6, 7> jacobian{};
+
+	for (int col = 0; col < 7; col++) {
+		const float step = (col < 3) ? 0.1f : 0.002f;
+		matrix::Vector<float, 7> plus = state;
+		matrix::Vector<float, 7> minus = state;
+		plus(col) += step;
+		minus(col) -= step;
+		constrainDifferentialAllocationState(plus, model, alpha_limit, theta_limit);
+		constrainDifferentialAllocationState(minus, model, alpha_limit, theta_limit);
+
+		const float actual_step = plus(col) - minus(col);
+
+		if (fabsf(actual_step) <= FLT_EPSILON) {
+			continue;
+		}
+
+		const matrix::Vector<float, 6> wrench_plus = actuatorStateToWrench(plus, model);
+		const matrix::Vector<float, 6> wrench_minus = actuatorStateToWrench(minus, model);
+		const matrix::Vector<float, 6> derivative = (wrench_plus - wrench_minus) / actual_step;
+
+		for (int row = 0; row < 6; row++) {
+			jacobian(row, col) = derivative(row);
+		}
+	}
+
+	return jacobian;
+}
+
 ActuatorEffectivenessHnuter::ActuatorEffectivenessHnuter(ModuleParams *parent)
 	: ModuleParams(parent),
 	  _mc_rotors(this, ActuatorEffectivenessRotors::AxisConfiguration::Configurable, true),
@@ -303,6 +375,7 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 		actuator_target(5) = theta2;
 		actuator_target(6) = theta1;
 
+		const matrix::Vector<float, 6> desired_wrench{W};
 		float differential_dt = 0.f;
 
 		if (_last_differential_update != 0) {
@@ -314,17 +387,61 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 			_differential_allocation_initialized = true;
 
 		} else {
-			_differential_allocation_state(0) = slewToward(_differential_allocation_state(0), actuator_target(0),
+			const matrix::Vector<float, 6> current_wrench = actuatorStateToWrench(_differential_allocation_state, model);
+			const matrix::Vector<float, 6> wrench_error = desired_wrench - current_wrench;
+			const matrix::Matrix<float, 6, 7> jacobian =
+				numericalAllocationJacobian(_differential_allocation_state, model, alpha_limit, theta_limit);
+
+			matrix::Vector<float, 6> wrench_scale{};
+			wrench_scale(0) = model.max_front_thrust;
+			wrench_scale(1) = model.max_front_thrust;
+			wrench_scale(2) = model.mass * model.gravity * 2.f;
+			wrench_scale(3) = model.max_front_thrust * model.l1;
+			wrench_scale(4) = model.max_tail_thrust * model.l2;
+			wrench_scale(5) = model.max_front_thrust * model.l1;
+
+			matrix::Matrix<float, 13, 7> augmented{};
+			matrix::Vector<float, 13> augmented_error{};
+
+			for (int row = 0; row < 6; row++) {
+				const float scale = math::max(wrench_scale(row), 1.f);
+				augmented_error(row) = wrench_error(row) / scale;
+
+				for (int col = 0; col < 7; col++) {
+					augmented(row, col) = jacobian(row, col) / scale;
+				}
+			}
+
+			const float damping = math::max(model.differential_allocation_damping, 0.f);
+
+			for (int i = 0; i < 7; i++) {
+				augmented(i + 6, i) = damping;
+			}
+
+			matrix::Matrix<float, 7, 13> augmented_inverse{};
+			matrix::Vector<float, 7> proposed_state = actuator_target;
+
+			if (geninv(augmented, augmented_inverse)) {
+				const matrix::Vector<float, 7> delta_state =
+					(augmented_inverse * augmented_error) * math::constrain(model.differential_allocation_gain, 0.f, 2.f);
+				proposed_state = _differential_allocation_state + delta_state;
+			}
+
+			constrainDifferentialAllocationState(proposed_state, model, alpha_limit, theta_limit);
+
+			_differential_allocation_state(0) = slewToward(_differential_allocation_state(0), proposed_state(0),
 							  model.front_thrust_rate_limit_n_s, differential_dt);
-			_differential_allocation_state(1) = slewToward(_differential_allocation_state(1), actuator_target(1),
+			_differential_allocation_state(1) = slewToward(_differential_allocation_state(1), proposed_state(1),
 							  model.front_thrust_rate_limit_n_s, differential_dt);
-			_differential_allocation_state(2) = slewToward(_differential_allocation_state(2), actuator_target(2),
+			_differential_allocation_state(2) = slewToward(_differential_allocation_state(2), proposed_state(2),
 							  model.tail_thrust_rate_limit_n_s, differential_dt);
 
 			for (int i = 3; i < 7; i++) {
-				_differential_allocation_state(i) = slewToward(_differential_allocation_state(i), actuator_target(i),
+				_differential_allocation_state(i) = slewToward(_differential_allocation_state(i), proposed_state(i),
 								      model.servo_rate_limit_rad_s, differential_dt);
 			}
+
+			constrainDifferentialAllocationState(_differential_allocation_state, model, alpha_limit, theta_limit);
 		}
 
 		_last_differential_update = now;

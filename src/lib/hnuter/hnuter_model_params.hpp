@@ -59,6 +59,8 @@ struct ModelParams {
 	float servo_rate_limit_rad_s;
 	float front_thrust_rate_limit_n_s;
 	float tail_thrust_rate_limit_n_s;
+	float differential_allocation_damping;
+	float differential_allocation_gain;
 };
 
 inline ModelParams modelParams()
@@ -79,6 +81,8 @@ inline ModelParams modelParams()
 	model.servo_rate_limit_rad_s = 50.0f;
 	model.front_thrust_rate_limit_n_s = 250.0f;
 	model.tail_thrust_rate_limit_n_s = 250.0f;
+	model.differential_allocation_damping = 0.08f;
+	model.differential_allocation_gain = 1.0f;
 	return model;
 }
 
