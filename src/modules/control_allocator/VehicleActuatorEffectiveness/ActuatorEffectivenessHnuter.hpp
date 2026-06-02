@@ -103,7 +103,9 @@ private:
 	param_t _param_sim_gz_ec_min1{PARAM_INVALID};
 	param_t _param_sim_gz_ec_max1{PARAM_INVALID};
 	param_t _param_hn_ctrl_mode{PARAM_INVALID};
+	param_t _param_hn_lqri_debug{PARAM_INVALID};
 	int32_t _hn_ctrl_mode{0};
+	int32_t _hn_lqri_debug{0};
 	float _sim_min_velocity{10.f};
 	float _sim_max_velocity{1000.f};
 	float _motor_constant{8.54858e-05f};
@@ -112,6 +114,8 @@ private:
 	matrix::Vector<float, 4> _last_servo_sp{};
 
 	hrt_abstime _last_differential_update{0};
+	hrt_abstime _differential_debug_time{0};
 	matrix::Vector<float, 7> _differential_allocation_state{};
 	bool _differential_allocation_initialized{false};
+	bool _differential_allocation_inverse_warned{false};
 };

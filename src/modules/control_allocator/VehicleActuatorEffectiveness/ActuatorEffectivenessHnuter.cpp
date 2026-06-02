@@ -165,6 +165,7 @@ ActuatorEffectivenessHnuter::ActuatorEffectivenessHnuter(ModuleParams *parent)
 	_param_sim_gz_ec_min1 = param_find("SIM_GZ_EC_MIN1");
 	_param_sim_gz_ec_max1 = param_find("SIM_GZ_EC_MAX1");
 	_param_hn_ctrl_mode = param_find("HN_CTRL_MODE");
+	_param_hn_lqri_debug = param_find("HN_LQRI_DEBUG");
 
 	updateParams();
 	setFlightPhase(FlightPhase::HOVER_FLIGHT);
@@ -195,6 +196,14 @@ void ActuatorEffectivenessHnuter::updateParams()
 
 		if (param_get(_param_hn_ctrl_mode, &ctrl_mode) == 0) {
 			_hn_ctrl_mode = ctrl_mode;
+		}
+	}
+
+	if (_param_hn_lqri_debug != PARAM_INVALID) {
+		int32_t debug = 0;
+
+		if (param_get(_param_hn_lqri_debug, &debug) == 0) {
+			_hn_lqri_debug = debug;
 		}
 	}
 }
@@ -280,8 +289,10 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 		_last_servo_update = 0;
 		_last_servo_sp.setZero();
 		_last_differential_update = 0;
+		_differential_debug_time = 0;
 		_differential_allocation_state.setZero();
 		_differential_allocation_initialized = false;
+		_differential_allocation_inverse_warned = false;
 		_armed_time = 0;
 		_prev_armed = false;
 		return;
@@ -376,6 +387,9 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 		actuator_target(6) = theta1;
 
 		const matrix::Vector<float, 6> desired_wrench{W};
+		matrix::Vector<float, 6> current_wrench{};
+		matrix::Vector<float, 6> wrench_error{};
+		bool inverse_ok = true;
 		float differential_dt = 0.f;
 
 		if (_last_differential_update != 0) {
@@ -385,10 +399,12 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 		if (!_differential_allocation_initialized || differential_dt <= 0.f) {
 			_differential_allocation_state = actuator_target;
 			_differential_allocation_initialized = true;
+			current_wrench = actuatorStateToWrench(_differential_allocation_state, model);
+			wrench_error = desired_wrench - current_wrench;
 
 		} else {
-			const matrix::Vector<float, 6> current_wrench = actuatorStateToWrench(_differential_allocation_state, model);
-			const matrix::Vector<float, 6> wrench_error = desired_wrench - current_wrench;
+			current_wrench = actuatorStateToWrench(_differential_allocation_state, model);
+			wrench_error = desired_wrench - current_wrench;
 			const matrix::Matrix<float, 6, 7> jacobian =
 				numericalAllocationJacobian(_differential_allocation_state, model, alpha_limit, theta_limit);
 
@@ -421,10 +437,17 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 			matrix::Matrix<float, 7, 13> augmented_inverse{};
 			matrix::Vector<float, 7> proposed_state = actuator_target;
 
-			if (geninv(augmented, augmented_inverse)) {
+			inverse_ok = geninv(augmented, augmented_inverse);
+
+			if (inverse_ok) {
+				_differential_allocation_inverse_warned = false;
 				const matrix::Vector<float, 7> delta_state =
 					(augmented_inverse * augmented_error) * math::constrain(model.differential_allocation_gain, 0.f, 2.f);
 				proposed_state = _differential_allocation_state + delta_state;
+
+			} else if (!_differential_allocation_inverse_warned) {
+				PX4_WARN("HNUTER differential allocation inverse failed, using static target");
+				_differential_allocation_inverse_warned = true;
 			}
 
 			constrainDifferentialAllocationState(proposed_state, model, alpha_limit, theta_limit);
@@ -445,6 +468,26 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 		}
 
 		_last_differential_update = now;
+
+		if (_hn_lqri_debug > 0 && now - _differential_debug_time > 1000000) {
+			const matrix::Vector<float, 6> output_wrench = actuatorStateToWrench(_differential_allocation_state, model);
+			const matrix::Vector<float, 6> output_error = desired_wrench - output_wrench;
+
+			PX4_INFO("HN DIFF force des/out/err x %.2f %.2f %.2f | y %.2f %.2f %.2f | z %.2f %.2f %.2f",
+				 (double)desired_wrench(0), (double)output_wrench(0), (double)output_error(0),
+				 (double)desired_wrench(1), (double)output_wrench(1), (double)output_error(1),
+				 (double)desired_wrench(2), (double)output_wrench(2), (double)output_error(2));
+			PX4_INFO("HN DIFF torque des/out/err x %.2f %.2f %.2f | y %.2f %.2f %.2f | z %.2f %.2f %.2f | inv %d",
+				 (double)desired_wrench(3), (double)output_wrench(3), (double)output_error(3),
+				 (double)desired_wrench(4), (double)output_wrench(4), (double)output_error(4),
+				 (double)desired_wrench(5), (double)output_wrench(5), (double)output_error(5), (int)inverse_ok);
+			PX4_INFO("HN DIFF state F2/F1/F3 %.2f %.2f %.2f | a2/a1 %.2f %.2f | t2/t1 %.2f %.2f",
+				 (double)_differential_allocation_state(0), (double)_differential_allocation_state(1),
+				 (double)_differential_allocation_state(2), (double)_differential_allocation_state(3),
+				 (double)_differential_allocation_state(4), (double)_differential_allocation_state(5),
+				 (double)_differential_allocation_state(6));
+			_differential_debug_time = now;
+		}
 
 		F2 = _differential_allocation_state(0);
 		F1 = _differential_allocation_state(1);
