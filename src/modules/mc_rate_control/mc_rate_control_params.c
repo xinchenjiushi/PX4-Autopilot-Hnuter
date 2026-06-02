@@ -334,7 +334,7 @@ PARAM_DEFINE_INT32(HN_CTRL_MODE, 0);
  * @decimal 2
  * @group Multicopter Rate Control
  */
-PARAM_DEFINE_FLOAT(HN_LQRI_XY_SCL, 0.35f);
+PARAM_DEFINE_FLOAT(HN_LQRI_XY_SCL, 1.0f);
 
 /**
  * HNUTER LQRI vertical gain scale
@@ -347,7 +347,7 @@ PARAM_DEFINE_FLOAT(HN_LQRI_XY_SCL, 0.35f);
  * @decimal 2
  * @group Multicopter Rate Control
  */
-PARAM_DEFINE_FLOAT(HN_LQRI_Z_SCL, 0.30f);
+PARAM_DEFINE_FLOAT(HN_LQRI_Z_SCL, 1.0f);
 
 /**
  * HNUTER LQRI attitude gain scale
@@ -359,7 +359,7 @@ PARAM_DEFINE_FLOAT(HN_LQRI_Z_SCL, 0.30f);
  * @decimal 2
  * @group Multicopter Rate Control
  */
-PARAM_DEFINE_FLOAT(HN_LQRI_ATT_SCL, 0.30f);
+PARAM_DEFINE_FLOAT(HN_LQRI_ATT_SCL, 1.0f);
 
 /**
  * HNUTER LQRI angular-rate gain scale
@@ -371,7 +371,7 @@ PARAM_DEFINE_FLOAT(HN_LQRI_ATT_SCL, 0.30f);
  * @decimal 2
  * @group Multicopter Rate Control
  */
-PARAM_DEFINE_FLOAT(HN_LQRI_RATE_SCL, 0.40f);
+PARAM_DEFINE_FLOAT(HN_LQRI_RATE_SCL, 1.0f);
 
 /**
  * HNUTER LQRI linear jerk limit
@@ -383,7 +383,7 @@ PARAM_DEFINE_FLOAT(HN_LQRI_RATE_SCL, 0.40f);
  * @decimal 1
  * @group Multicopter Rate Control
  */
-PARAM_DEFINE_FLOAT(HN_LQRI_JERK_LIM, 3.0f);
+PARAM_DEFINE_FLOAT(HN_LQRI_JERK_LIM, 1.5f);
 
 /**
  * HNUTER LQRI angular jerk limit
@@ -395,7 +395,7 @@ PARAM_DEFINE_FLOAT(HN_LQRI_JERK_LIM, 3.0f);
  * @decimal 1
  * @group Multicopter Rate Control
  */
-PARAM_DEFINE_FLOAT(HN_LQRI_AJ_LIM, 6.0f);
+PARAM_DEFINE_FLOAT(HN_LQRI_AJ_LIM, 12.0f);
 
 /**
  * HNUTER LQRI horizontal acceleration offset limit
@@ -409,7 +409,7 @@ PARAM_DEFINE_FLOAT(HN_LQRI_AJ_LIM, 6.0f);
  * @decimal 1
  * @group Multicopter Rate Control
  */
-PARAM_DEFINE_FLOAT(HN_LQRI_ACC_XY, 3.0f);
+PARAM_DEFINE_FLOAT(HN_LQRI_ACC_XY, 1.5f);
 
 /**
  * HNUTER LQRI vertical acceleration offset limit
@@ -423,7 +423,7 @@ PARAM_DEFINE_FLOAT(HN_LQRI_ACC_XY, 3.0f);
  * @decimal 1
  * @group Multicopter Rate Control
  */
-PARAM_DEFINE_FLOAT(HN_LQRI_ACC_Z, 3.0f);
+PARAM_DEFINE_FLOAT(HN_LQRI_ACC_Z, 2.0f);
 
 /**
  * HNUTER LQRI acceleration offset leak
@@ -438,20 +438,63 @@ PARAM_DEFINE_FLOAT(HN_LQRI_ACC_Z, 3.0f);
  * @decimal 2
  * @group Multicopter Rate Control
  */
-PARAM_DEFINE_FLOAT(HN_LQRI_LEAK, 0.6f);
+PARAM_DEFINE_FLOAT(HN_LQRI_LEAK, 1.0f);
+
+/**
+ * HNUTER LQRI roll/pitch angular acceleration limit
+ *
+ * Maximum roll and pitch angular acceleration command that can be accumulated
+ * by integrating the LQRI angular jerk command.
+ *
+ * @min 0.1
+ * @max 50.0
+ * @unit rad/s^2
+ * @decimal 1
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_LQRI_AA_RP, 20.0f);
+
+/**
+ * HNUTER LQRI yaw angular acceleration limit
+ *
+ * Maximum yaw angular acceleration command that can be accumulated by
+ * integrating the LQRI angular jerk command.
+ *
+ * @min 0.1
+ * @max 50.0
+ * @unit rad/s^2
+ * @decimal 1
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_LQRI_AA_Y, 8.0f);
+
+/**
+ * HNUTER LQRI angular acceleration leak
+ *
+ * Pulls the jerk-integrated angular acceleration command back toward zero.
+ * This limits long-term drift while increasing the LQRI torque blend.
+ *
+ * @min 0.0
+ * @max 10.0
+ * @unit 1/s
+ * @decimal 2
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_LQRI_AA_LEAK, 1.2f);
 
 /**
  * HNUTER LQRI force blend
  *
  * Blends LQRI force with the PID baseline in HN_CTRL_MODE=1. 0 keeps PID force,
- * 1 uses pure LQRI force. Start small while tuning the LQRI gains.
+ * 1 uses pure LQRI force. The default uses pure LQRI force after the first
+ * stable low-altitude SITL check.
  *
  * @min 0.0
  * @max 1.0
  * @decimal 2
  * @group Multicopter Rate Control
  */
-PARAM_DEFINE_FLOAT(HN_LQRI_F_BLEND, 0.05f);
+PARAM_DEFINE_FLOAT(HN_LQRI_F_BLEND, 1.0f);
 
 /**
  * HNUTER LQRI torque blend

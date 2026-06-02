@@ -407,25 +407,28 @@ bool MulticopterRateControl::runHnuterControl(const vehicle_angular_velocity_s &
 		matrix::Vector3f tau_pid{};
 		matrix::Vector3f f_lqri{};
 		matrix::Vector3f tau_lqri{};
+		const float force_blend = math::constrain(_param_hn_lqri_f_blend.get(), 0.f, 1.f);
+		const float torque_blend = math::constrain(_param_hn_lqri_t_blend.get(), 0.f, 1.f);
 
 		const bool pid_ok = runHnuterPidControl(angular_velocity, dt, rates, odom, att, traj_sp, att_sp, have_att_sp,
 				    f_pid, tau_pid);
 		const bool lqri_ok = runHnuterLqriControl(angular_velocity, dt, rates, odom, att, traj_sp, att_sp, accel, have_att_sp,
-				     f_lqri, tau_lqri);
+				     torque_blend, f_lqri, tau_lqri);
 
 		if (pid_ok && lqri_ok) {
-			const float force_blend = math::constrain(_param_hn_lqri_f_blend.get(), 0.f, 1.f);
-			const float torque_blend = math::constrain(_param_hn_lqri_t_blend.get(), 0.f, 1.f);
-
 			f_body = f_pid * (1.f - force_blend) + f_lqri * force_blend;
 			tau_c = tau_pid * (1.f - torque_blend) + tau_lqri * torque_blend;
 			control_ok = true;
 
 			if (_param_hn_lqri_debug.get() > 0 && now - _hnuter_lqri_blend_debug_time > 1_s) {
-				PX4_INFO("HN LQRI blend f=%.2f t=%.2f | f pid/lqri/final z %.2f %.2f %.2f | tau pid/lqri/final x %.3f %.3f %.3f",
+				PX4_INFO("HN LQRI blend f=%.2f t=%.2f | fz pid/lqri/final %.2f %.2f %.2f",
 					 (double)force_blend, (double)torque_blend,
-					 (double)f_pid(2), (double)f_lqri(2), (double)f_body(2),
-					 (double)tau_pid(0), (double)tau_lqri(0), (double)tau_c(0));
+					 (double)f_pid(2), (double)f_lqri(2), (double)f_body(2));
+				PX4_INFO("HN LQRI tau pid %.3f %.3f %.3f",
+					 (double)tau_pid(0), (double)tau_pid(1), (double)tau_pid(2));
+				PX4_INFO("HN LQRI tau lqri %.3f %.3f %.3f | final %.3f %.3f %.3f",
+					 (double)tau_lqri(0), (double)tau_lqri(1), (double)tau_lqri(2),
+					 (double)tau_c(0), (double)tau_c(1), (double)tau_c(2));
 				_hnuter_lqri_blend_debug_time = now;
 			}
 
@@ -665,21 +668,22 @@ void MulticopterRateControl::resetHnuterControllerState()
 bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity_s &angular_velocity, float dt,
 		const matrix::Vector3f &rates, const vehicle_odometry_s &odom, const vehicle_attitude_s &att,
 		const trajectory_setpoint_s &traj_sp, const vehicle_attitude_setpoint_s &att_sp,
-		const vehicle_acceleration_s &accel, bool have_att_sp, matrix::Vector3f &f_body, matrix::Vector3f &tau_c)
+		const vehicle_acceleration_s &accel, bool have_att_sp, float torque_blend,
+		matrix::Vector3f &f_body, matrix::Vector3f &tau_c)
 {
 	static constexpr float HN_LQRI_K[6][24] = {
-		{ 2.4f,  0.f,   0.f,   0.25f,  0.f,   0.f,  2.1f,  0.f,   0.f,  1.2f,  0.f,   0.f,
+		{ 3.4f,  0.f,   0.f,   0.20f,  0.f,   0.f,  6.8f,  0.f,   0.f,  4.5f,  0.f,   0.f,
 		   0.f,   0.f,   0.f,   0.f,    0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f },
-		{  0.f,  2.4f,  0.f,   0.f,    0.25f, 0.f,   0.f,  2.1f,  0.f,   0.f,  1.2f,  0.f,
+		{  0.f,  3.4f,  0.f,   0.f,    0.20f, 0.f,   0.f,  6.8f,  0.f,   0.f,  4.5f,  0.f,
 		   0.f,   0.f,   0.f,   0.f,    0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f },
-		{  0.f,   0.f,  4.0f,  0.f,    0.f,   0.55f, 0.f,   0.f,  3.0f,  0.f,   0.f,  1.6f,
+		{  0.f,   0.f,  5.0f,  0.f,    0.f,   0.35f, 0.f,   0.f,  8.0f,  0.f,   0.f,  4.5f,
 		   0.f,   0.f,   0.f,   0.f,    0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f },
 		{  0.f,   0.f,   0.f,   0.f,    0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,
-		  5.0f,  0.f,   0.f,  0.3f,   0.f,   0.f,  2.6f,  0.f,   0.f,  0.8f,  0.f,   0.f },
+		  24.0f, 0.f,   0.f,  0.8f,   0.f,   0.f,  18.0f, 0.f,   0.f,  4.0f,  0.f,   0.f },
 		{  0.f,   0.f,   0.f,   0.f,    0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,
-		   0.f,  5.0f,  0.f,   0.f,   0.3f,  0.f,   0.f,  2.6f,  0.f,   0.f,  0.8f,  0.f },
+		   0.f,  24.0f, 0.f,   0.f,   0.8f,  0.f,   0.f,  18.0f, 0.f,   0.f,  4.0f,  0.f },
 		{  0.f,   0.f,   0.f,   0.f,    0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,
-		   0.f,   0.f,  3.0f,  0.f,    0.f,   0.15f, 0.f,   0.f,  1.8f,  0.f,   0.f,  0.6f }
+		   0.f,   0.f, 14.0f,  0.f,    0.f,   0.4f,  0.f,   0.f, 11.0f,  0.f,   0.f,  3.0f }
 	};
 
 	const hrt_abstime now = angular_velocity.timestamp_sample;
@@ -729,7 +733,8 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 
 	const matrix::Vector3f pos_error = pos_sp - pos;
 	const matrix::Vector3f vel_error = vel_sp - vel;
-	const matrix::Vector3f acc_error = measured_acc_world - _hnuter_lqri_acc_des;
+	const matrix::Vector3f acc_error = acc_ff - _hnuter_lqri_acc_des;
+	const matrix::Vector3f measured_acc_error = _hnuter_lqri_acc_des - measured_acc_world;
 
 	_hnuter_lqri_integral_pos_error += pos_error * dt;
 	_hnuter_lqri_integral_pos_error(0) = math::constrain(_hnuter_lqri_integral_pos_error(0), -1.f, 1.f);
@@ -786,19 +791,32 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 	const matrix::Vector3f omega_sp = R.transpose() * R_des * target_attitude_rate;
 	const matrix::Vector3f omega_error = rates - omega_sp;
 	const matrix::Vector3f angular_accel{angular_velocity.xyz_derivative};
-	const matrix::Vector3f angular_accel_error = angular_accel - _hnuter_lqri_ang_acc_des;
+	const float torque_blend_for_state = math::constrain(torque_blend, 0.f, 1.f);
+
+	if (torque_blend_for_state <= 0.001f) {
+		_hnuter_lqri_ang_acc_des = angular_accel;
+	}
+
+	const matrix::Vector3f angular_accel_error = _hnuter_lqri_ang_acc_des - angular_accel;
+
+	const float xy_scale = math::constrain(_param_hn_lqri_xy_scl.get(), 0.f, 2.f);
+	const float z_scale = math::constrain(_param_hn_lqri_z_scl.get(), 0.f, 2.f);
+	const float att_scale = math::constrain(_param_hn_lqri_att_scl.get(), 0.f, 2.f);
+	const float rate_scale = math::constrain(_param_hn_lqri_rate_scl.get(), 0.f, 2.f);
 
 	float error[24] {};
 
 	for (int i = 0; i < 3; i++) {
-		error[i] = pos_error(i);
-		error[i + 3] = _hnuter_lqri_integral_pos_error(i);
-		error[i + 6] = vel_error(i);
-		error[i + 9] = acc_error(i);
-		error[i + 12] = e_R(i);
-		error[i + 15] = _hnuter_lqri_integral_e_R(i);
-		error[i + 18] = omega_error(i);
-		error[i + 21] = angular_accel_error(i);
+		const float linear_scale = (i < 2) ? xy_scale : z_scale;
+
+		error[i] = pos_error(i) * linear_scale;
+		error[i + 3] = _hnuter_lqri_integral_pos_error(i) * linear_scale;
+		error[i + 6] = vel_error(i) * linear_scale;
+		error[i + 9] = acc_error(i) * linear_scale;
+		error[i + 12] = e_R(i) * att_scale;
+		error[i + 15] = _hnuter_lqri_integral_e_R(i) * att_scale;
+		error[i + 18] = omega_error(i) * rate_scale;
+		error[i + 21] = angular_accel_error(i) * rate_scale;
 	}
 
 	matrix::Vector3f jerk_des{};
@@ -829,20 +847,14 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 		jerk_des(1) *= xy_lock_kp_scale;
 	}
 
-	const float xy_scale = math::constrain(_param_hn_lqri_xy_scl.get(), 0.f, 2.f);
-	const float z_scale = math::constrain(_param_hn_lqri_z_scl.get(), 0.f, 2.f);
-	const float att_scale = math::constrain(_param_hn_lqri_att_scl.get(), 0.f, 2.f);
-	const float rate_scale = math::constrain(_param_hn_lqri_rate_scl.get(), 0.f, 2.f);
 	const float jerk_limit = math::max(_param_hn_lqri_jerk_lim.get(), 0.1f);
 	const float angular_jerk_limit = math::max(_param_hn_lqri_aj_lim.get(), 0.1f);
 	const float acc_xy_limit = math::max(_param_hn_lqri_acc_xy.get(), 0.1f);
 	const float acc_z_limit = math::max(_param_hn_lqri_acc_z.get(), 0.1f);
 	const float acc_leak = math::constrain(_param_hn_lqri_leak.get(), 0.f, 5.f);
-
-	jerk_des(0) *= xy_scale;
-	jerk_des(1) *= xy_scale;
-	jerk_des(2) *= z_scale;
-	angular_jerk_des *= att_scale * rate_scale;
+	const float angular_acc_rp_limit = math::max(_param_hn_lqri_aa_rp.get(), 0.1f);
+	const float angular_acc_y_limit = math::max(_param_hn_lqri_aa_y.get(), 0.1f);
+	const float angular_acc_leak = math::constrain(_param_hn_lqri_aa_leak.get(), 0.f, 10.f);
 
 	constrainVector3f(jerk_des, Vector3f{jerk_limit, jerk_limit, jerk_limit});
 	constrainVector3f(angular_jerk_des, Vector3f{angular_jerk_limit, angular_jerk_limit, angular_jerk_limit});
@@ -850,14 +862,22 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 	matrix::Vector3f acc_offset = _hnuter_lqri_acc_des - acc_ff;
 	acc_offset *= math::constrain(1.f - acc_leak * dt, 0.f, 1.f);
 	_hnuter_lqri_acc_des = acc_ff + acc_offset + jerk_des * dt;
-	_hnuter_lqri_ang_acc_des += angular_jerk_des * dt;
+
+	if (torque_blend_for_state > 0.001f) {
+		_hnuter_lqri_ang_acc_des *= math::constrain(1.f - angular_acc_leak * dt, 0.f, 1.f);
+		_hnuter_lqri_ang_acc_des += angular_jerk_des * dt;
+
+	} else {
+		_hnuter_lqri_ang_acc_des = angular_accel;
+	}
 
 	for (int i = 0; i < 3; i++) {
 		const float limit = (i < 2) ? acc_xy_limit : acc_z_limit;
 		_hnuter_lqri_acc_des(i) = math::constrain(_hnuter_lqri_acc_des(i), acc_ff(i) - limit, acc_ff(i) + limit);
 	}
 
-	constrainVector3f(_hnuter_lqri_ang_acc_des, Vector3f{20.f, 20.f, 10.f});
+	constrainVector3f(_hnuter_lqri_ang_acc_des,
+			  Vector3f{angular_acc_rp_limit, angular_acc_rp_limit, angular_acc_y_limit});
 
 	const matrix::Vector3f f_world = model.mass * (_hnuter_lqri_acc_des - gravity_vec);
 	f_body = R.transpose() * f_world;
@@ -896,10 +916,12 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 	tau_c(2) = math::constrain(tau_c(2), -0.5f, 0.5f);
 
 	if (_param_hn_lqri_debug.get() > 0 && now - _hnuter_lqri_debug_time > 1_s) {
-		PX4_INFO("HN LQRI err p %.2f %.2f %.2f | v %.2f %.2f %.2f | a %.2f %.2f %.2f",
+		PX4_INFO("HN LQRI err p %.2f %.2f %.2f | v %.2f %.2f %.2f | acmd %.2f %.2f %.2f",
 			 (double)pos_error(0), (double)pos_error(1), (double)pos_error(2),
 			 (double)vel_error(0), (double)vel_error(1), (double)vel_error(2),
 			 (double)acc_error(0), (double)acc_error(1), (double)acc_error(2));
+		PX4_INFO("HN LQRI measured acc err %.2f %.2f %.2f",
+			 (double)measured_acc_error(0), (double)measured_acc_error(1), (double)measured_acc_error(2));
 		PX4_INFO("HN LQRI cmd jerk %.2f %.2f %.2f | acc %.2f %.2f %.2f | ff %.2f %.2f %.2f",
 			 (double)jerk_des(0), (double)jerk_des(1), (double)jerk_des(2),
 			 (double)_hnuter_lqri_acc_des(0), (double)_hnuter_lqri_acc_des(1), (double)_hnuter_lqri_acc_des(2),
@@ -907,10 +929,13 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 		PX4_INFO("HN LQRI force %.2f %.2f %.2f | acc lim xy/z %.1f %.1f | leak %.2f",
 			 (double)f_body(0), (double)f_body(1), (double)f_body(2),
 			 (double)acc_xy_limit, (double)acc_z_limit, (double)acc_leak);
-		PX4_INFO("HN LQRI att eR %.3f %.3f %.3f | werr %.3f %.3f %.3f | ajerk %.2f %.2f %.2f | tau %.3f %.3f %.3f",
+		PX4_INFO("HN LQRI att eR %.3f %.3f %.3f | werr %.3f %.3f %.3f | ajerk %.2f %.2f %.2f",
 			 (double)e_R(0), (double)e_R(1), (double)e_R(2),
 			 (double)omega_error(0), (double)omega_error(1), (double)omega_error(2),
-			 (double)angular_jerk_des(0), (double)angular_jerk_des(1), (double)angular_jerk_des(2),
+			 (double)angular_jerk_des(0), (double)angular_jerk_des(1), (double)angular_jerk_des(2));
+		PX4_INFO("HN LQRI ang acc %.2f %.2f %.2f | lim rp/y %.1f %.1f | leak %.2f | tau %.3f %.3f %.3f",
+			 (double)_hnuter_lqri_ang_acc_des(0), (double)_hnuter_lqri_ang_acc_des(1), (double)_hnuter_lqri_ang_acc_des(2),
+			 (double)angular_acc_rp_limit, (double)angular_acc_y_limit, (double)angular_acc_leak,
 			 (double)tau_c(0), (double)tau_c(1), (double)tau_c(2));
 		_hnuter_lqri_debug_time = now;
 	}

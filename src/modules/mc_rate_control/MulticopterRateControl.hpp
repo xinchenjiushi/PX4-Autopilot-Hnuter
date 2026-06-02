@@ -112,7 +112,7 @@ private:
 	bool runHnuterLqriControl(const vehicle_angular_velocity_s &angular_velocity, float dt, const matrix::Vector3f &rates,
 				  const vehicle_odometry_s &odom, const vehicle_attitude_s &att,
 				  const trajectory_setpoint_s &traj_sp, const vehicle_attitude_setpoint_s &att_sp,
-				  const vehicle_acceleration_s &accel, bool have_att_sp,
+				  const vehicle_acceleration_s &accel, bool have_att_sp, float torque_blend,
 				  matrix::Vector3f &f_body, matrix::Vector3f &tau_c);
 	void resetHnuterControllerState();
 
@@ -225,6 +225,9 @@ private:
 		(ParamFloat<px4::params::HN_LQRI_ACC_XY>) _param_hn_lqri_acc_xy,
 		(ParamFloat<px4::params::HN_LQRI_ACC_Z>) _param_hn_lqri_acc_z,
 		(ParamFloat<px4::params::HN_LQRI_LEAK>) _param_hn_lqri_leak,
+		(ParamFloat<px4::params::HN_LQRI_AA_RP>) _param_hn_lqri_aa_rp,
+		(ParamFloat<px4::params::HN_LQRI_AA_Y>) _param_hn_lqri_aa_y,
+		(ParamFloat<px4::params::HN_LQRI_AA_LEAK>) _param_hn_lqri_aa_leak,
 		(ParamFloat<px4::params::HN_LQRI_F_BLEND>) _param_hn_lqri_f_blend,
 		(ParamFloat<px4::params::HN_LQRI_T_BLEND>) _param_hn_lqri_t_blend,
 		(ParamInt<px4::params::HN_LQRI_DEBUG>) _param_hn_lqri_debug
