@@ -314,12 +314,13 @@ PARAM_DEFINE_FLOAT(MC_YAW_TQ_CUTOFF, 2.f);
  * torque calculation while reusing the current HNUTER allocator. Differential
  * allocation uses the LQRI force/torque controller with actuator-state
  * integration in the HNUTER allocator. Wrench-rate allocation consumes the
- * jerk-derived force/torque derivatives and integrates actuator rates.
+ * jerk-derived force/torque derivatives and uses a tilt-servo lag estimate to
+ * integrate actuator rates ahead of the physical servo response.
  *
  * @value 0 PID force/torque controller
  * @value 1 LQRI force/torque controller
  * @value 2 LQRI differential allocation (experimental)
- * @value 3 LQRI wrench-rate differential allocation (experimental)
+ * @value 3 LQRI servo-delay-aware wrench-rate allocation (experimental)
  * @min 0
  * @max 3
  * @group Multicopter Rate Control
@@ -566,3 +567,60 @@ PARAM_DEFINE_FLOAT(HN_LQRI_T_BLEND, 1.0f);
  * @group Multicopter Rate Control
  */
 PARAM_DEFINE_INT32(HN_LQRI_DEBUG, 0);
+
+/**
+ * HNUTER servo response time constant
+ *
+ * First-order time constant used by the HNUTER mode 3 allocator to estimate
+ * the physical tilt-servo angle behind the commanded angle. This models the
+ * servo lag that the wrench-rate differential allocation compensates.
+ *
+ * @min 0.01
+ * @max 0.50
+ * @unit s
+ * @decimal 2
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_SERVO_TC, 0.12f);
+
+/**
+ * HNUTER servo physical rate limit
+ *
+ * Maximum estimated physical tilt-servo angular speed used by the HNUTER mode
+ * 3 delay model and actuator-rate allocation. This is not the PX4 command slew
+ * limit; mode 3 may command ahead of the estimate to compensate lag.
+ *
+ * @min 0.5
+ * @max 50.0
+ * @unit rad/s
+ * @decimal 1
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_SERVO_RATE, 6.0f);
+
+/**
+ * HNUTER servo lead time
+ *
+ * Forward prediction time used by the HNUTER mode 3 allocator when converting
+ * the allocated servo-rate command into a commanded tilt angle.
+ *
+ * @min 0.0
+ * @max 0.50
+ * @unit s
+ * @decimal 2
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_SERVO_LEAD, 0.10f);
+
+/**
+ * HNUTER wrench-rate feed-forward scale
+ *
+ * Scales the LQRI jerk-derived wrench-rate command before the HNUTER mode 3
+ * allocator maps it into actuator rates.
+ *
+ * @min 0.0
+ * @max 1.0
+ * @decimal 2
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_WRATE_FF, 0.15f);

@@ -188,6 +188,10 @@ ActuatorEffectivenessHnuter::ActuatorEffectivenessHnuter(ModuleParams *parent)
 	_param_sim_gz_ec_max1 = param_find("SIM_GZ_EC_MAX1");
 	_param_hn_ctrl_mode = param_find("HN_CTRL_MODE");
 	_param_hn_lqri_debug = param_find("HN_LQRI_DEBUG");
+	_param_hn_servo_tc = param_find("HN_SERVO_TC");
+	_param_hn_servo_rate = param_find("HN_SERVO_RATE");
+	_param_hn_servo_lead = param_find("HN_SERVO_LEAD");
+	_param_hn_wrate_ff = param_find("HN_WRATE_FF");
 
 	updateParams();
 	setFlightPhase(FlightPhase::HOVER_FLIGHT);
@@ -226,6 +230,38 @@ void ActuatorEffectivenessHnuter::updateParams()
 
 		if (param_get(_param_hn_lqri_debug, &debug) == 0) {
 			_hn_lqri_debug = debug;
+		}
+	}
+
+	if (_param_hn_servo_tc != PARAM_INVALID) {
+		float servo_tc = 0.f;
+
+		if (param_get(_param_hn_servo_tc, &servo_tc) == 0) {
+			_hn_servo_time_constant_s = math::constrain(servo_tc, 0.01f, 0.50f);
+		}
+	}
+
+	if (_param_hn_servo_rate != PARAM_INVALID) {
+		float servo_rate = 0.f;
+
+		if (param_get(_param_hn_servo_rate, &servo_rate) == 0) {
+			_hn_servo_rate_limit_rad_s = math::constrain(servo_rate, 0.5f, 50.0f);
+		}
+	}
+
+	if (_param_hn_servo_lead != PARAM_INVALID) {
+		float servo_lead = 0.f;
+
+		if (param_get(_param_hn_servo_lead, &servo_lead) == 0) {
+			_hn_servo_lead_s = math::constrain(servo_lead, 0.0f, 0.50f);
+		}
+	}
+
+	if (_param_hn_wrate_ff != PARAM_INVALID) {
+		float wrench_rate_feedforward = 0.f;
+
+		if (param_get(_param_hn_wrate_ff, &wrench_rate_feedforward) == 0) {
+			_hn_wrench_rate_feedforward_scale = math::constrain(wrench_rate_feedforward, 0.0f, 1.0f);
 		}
 	}
 }
@@ -310,6 +346,11 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 
 		_last_servo_update = 0;
 		_last_servo_sp.setZero();
+		_hnuter_servo_command_angle.setZero();
+		_hnuter_servo_estimated_angle.setZero();
+		_hnuter_servo_rate_command.setZero();
+		_hnuter_servo_delay_initialized = false;
+		_hnuter_wrench_rate_mode_prev = false;
 		_last_differential_update = 0;
 		_differential_debug_time = 0;
 		_differential_allocation_state.setZero();
@@ -408,6 +449,15 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 
 	const bool differential_allocation_active = _hn_ctrl_mode == 2 || _hn_ctrl_mode == 3;
 
+	if (!wrench_rate_allocation_active && _hnuter_wrench_rate_mode_prev) {
+		_hnuter_servo_command_angle.setZero();
+		_hnuter_servo_estimated_angle.setZero();
+		_hnuter_servo_rate_command.setZero();
+		_hnuter_servo_delay_initialized = false;
+	}
+
+	_hnuter_wrench_rate_mode_prev = wrench_rate_allocation_active;
+
 	if (differential_allocation_active) {
 		matrix::Vector<float, 7> actuator_target{};
 		actuator_target(0) = F2;
@@ -426,9 +476,34 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 		bool using_wrench_rate_allocation = false;
 		matrix::Vector<float, 6> commanded_wrench_rate{};
 		matrix::Vector<float, 7> allocated_state_rate{};
+		matrix::Vector<float, 7> allocation_reference_state{};
 
 		if (_last_differential_update != 0) {
 			differential_dt = math::constrain((now - _last_differential_update) / 1e6f, 0.f, 0.2f);
+		}
+
+		if (wrench_rate_allocation_active) {
+			if (!_hnuter_servo_delay_initialized || !_differential_allocation_initialized || differential_dt <= 0.f) {
+				_hnuter_servo_command_angle(0) = actuator_target(3);
+				_hnuter_servo_command_angle(1) = actuator_target(4);
+				_hnuter_servo_command_angle(2) = actuator_target(5);
+				_hnuter_servo_command_angle(3) = actuator_target(6);
+				_hnuter_servo_estimated_angle = _hnuter_servo_command_angle;
+				_hnuter_servo_rate_command.setZero();
+				_hnuter_servo_delay_initialized = true;
+
+			} else {
+				const float servo_alpha = 1.f - expf(-differential_dt / _hn_servo_time_constant_s);
+
+				for (int i = 0; i < 4; i++) {
+					const float first_order_estimate = _hnuter_servo_estimated_angle(i)
+						+ (_hnuter_servo_command_angle(i) - _hnuter_servo_estimated_angle(i)) * servo_alpha;
+					_hnuter_servo_estimated_angle(i) = slewToward(_hnuter_servo_estimated_angle(i),
+									       first_order_estimate,
+									       _hn_servo_rate_limit_rad_s,
+									       differential_dt);
+				}
+			}
 		}
 
 		if (!_differential_allocation_initialized || differential_dt <= 0.f) {
@@ -438,10 +513,19 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 			wrench_error = desired_wrench - current_wrench;
 
 		} else {
-			current_wrench = actuatorStateToWrench(_differential_allocation_state, model);
+			allocation_reference_state = _differential_allocation_state;
+
+			if (wrench_rate_allocation_active && _hnuter_servo_delay_initialized) {
+				allocation_reference_state(3) = _hnuter_servo_estimated_angle(0);
+				allocation_reference_state(4) = _hnuter_servo_estimated_angle(1);
+				allocation_reference_state(5) = _hnuter_servo_estimated_angle(2);
+				allocation_reference_state(6) = _hnuter_servo_estimated_angle(3);
+			}
+
+			current_wrench = actuatorStateToWrench(allocation_reference_state, model);
 			wrench_error = desired_wrench - current_wrench;
 			const matrix::Matrix<float, 6, 7> jacobian =
-				numericalAllocationJacobian(_differential_allocation_state, model, alpha_limit, theta_limit);
+				numericalAllocationJacobian(allocation_reference_state, model, alpha_limit, theta_limit);
 
 			matrix::Vector<float, 6> wrench_scale{};
 			wrench_scale(0) = model.max_front_thrust;
@@ -500,15 +584,37 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 				proposed_state = _differential_allocation_state + delta_state;
 
 				if (using_wrench_rate_allocation) {
-					constexpr float wrench_rate_feedforward_scale = 0.15f;
-					allocated_state_rate = (augmented_inverse * rate_augmented_error) * wrench_rate_feedforward_scale;
-					constrainDifferentialAllocationStateRate(allocated_state_rate, model);
-					proposed_state += allocated_state_rate * differential_dt;
+					allocated_state_rate = (augmented_inverse * rate_augmented_error) * _hn_wrench_rate_feedforward_scale;
+
+					hnuter::ModelParams rate_limited_model = model;
+					rate_limited_model.servo_rate_limit_rad_s = _hn_servo_rate_limit_rad_s;
+					constrainDifferentialAllocationStateRate(allocated_state_rate, rate_limited_model);
+
+					for (int i = 0; i < 3; i++) {
+						proposed_state(i) += allocated_state_rate(i) * differential_dt;
+					}
+
+					for (int i = 3; i < 7; i++) {
+						proposed_state(i) += allocated_state_rate(i) * _hn_servo_lead_s;
+					}
+
+					_hnuter_servo_rate_command(0) = allocated_state_rate(3);
+					_hnuter_servo_rate_command(1) = allocated_state_rate(4);
+					_hnuter_servo_rate_command(2) = allocated_state_rate(5);
+					_hnuter_servo_rate_command(3) = allocated_state_rate(6);
+
+				} else {
+					_hnuter_servo_rate_command.setZero();
 				}
 
 			} else if (!_differential_allocation_inverse_warned) {
 				PX4_WARN("HNUTER differential allocation inverse failed, using static target");
 				_differential_allocation_inverse_warned = true;
+				_hnuter_servo_rate_command.setZero();
+			}
+
+			if (!inverse_ok) {
+				_hnuter_servo_rate_command.setZero();
 			}
 
 			constrainDifferentialAllocationState(proposed_state, model, alpha_limit, theta_limit);
@@ -531,7 +637,16 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 		_last_differential_update = now;
 
 		if (_hn_lqri_debug > 0 && now - _differential_debug_time > 1000000) {
-			const matrix::Vector<float, 6> output_wrench = actuatorStateToWrench(_differential_allocation_state, model);
+			matrix::Vector<float, 7> debug_output_state = _differential_allocation_state;
+
+			if (wrench_rate_allocation_active && _hnuter_servo_delay_initialized) {
+				debug_output_state(3) = _hnuter_servo_estimated_angle(0);
+				debug_output_state(4) = _hnuter_servo_estimated_angle(1);
+				debug_output_state(5) = _hnuter_servo_estimated_angle(2);
+				debug_output_state(6) = _hnuter_servo_estimated_angle(3);
+			}
+
+			const matrix::Vector<float, 6> output_wrench = actuatorStateToWrench(debug_output_state, model);
 			const matrix::Vector<float, 6> output_error = desired_wrench - output_wrench;
 
 			PX4_INFO("HN DIFF force des/out/err x %.2f %.2f %.2f | y %.2f %.2f %.2f | z %.2f %.2f %.2f",
@@ -558,6 +673,21 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 					 (double)allocated_state_rate(3), (double)allocated_state_rate(4),
 					 (double)allocated_state_rate(5), (double)allocated_state_rate(6),
 					 (int)using_wrench_rate_allocation);
+				PX4_INFO("HN SERVO cmd/est/err a2 %.2f %.2f %.2f | a1 %.2f %.2f %.2f",
+					 (double)_hnuter_servo_command_angle(0), (double)_hnuter_servo_estimated_angle(0),
+					 (double)(_hnuter_servo_command_angle(0) - _hnuter_servo_estimated_angle(0)),
+					 (double)_hnuter_servo_command_angle(1), (double)_hnuter_servo_estimated_angle(1),
+					 (double)(_hnuter_servo_command_angle(1) - _hnuter_servo_estimated_angle(1)));
+				PX4_INFO("HN SERVO cmd/est/err t2 %.2f %.2f %.2f | t1 %.2f %.2f %.2f",
+					 (double)_hnuter_servo_command_angle(2), (double)_hnuter_servo_estimated_angle(2),
+					 (double)(_hnuter_servo_command_angle(2) - _hnuter_servo_estimated_angle(2)),
+					 (double)_hnuter_servo_command_angle(3), (double)_hnuter_servo_estimated_angle(3),
+					 (double)(_hnuter_servo_command_angle(3) - _hnuter_servo_estimated_angle(3)));
+				PX4_INFO("HN SERVO rate a2/a1/t2/t1 %.2f %.2f %.2f %.2f | tc %.2f lead %.2f ff %.2f",
+					 (double)_hnuter_servo_rate_command(0), (double)_hnuter_servo_rate_command(1),
+					 (double)_hnuter_servo_rate_command(2), (double)_hnuter_servo_rate_command(3),
+					 (double)_hn_servo_time_constant_s, (double)_hn_servo_lead_s,
+					 (double)_hn_wrench_rate_feedforward_scale);
 			}
 
 			_differential_debug_time = now;
@@ -575,6 +705,11 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 		_last_differential_update = 0;
 		_differential_allocation_state.setZero();
 		_differential_allocation_initialized = false;
+		_hnuter_servo_command_angle.setZero();
+		_hnuter_servo_estimated_angle.setZero();
+		_hnuter_servo_rate_command.setZero();
+		_hnuter_servo_delay_initialized = false;
+		_hnuter_wrench_rate_mode_prev = false;
 	}
 
 	const int num_rotors = _mc_rotors.geometry().num_rotors;
@@ -627,6 +762,12 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 
 		_last_servo_sp = servo_sp;
 		_last_servo_update = now;
+
+		if (wrench_rate_allocation_active) {
+			for (int i = 0; i < 4; i++) {
+				_hnuter_servo_command_angle(i) = servo_sp(i) * angle_max;
+			}
+		}
 	}
 }
 

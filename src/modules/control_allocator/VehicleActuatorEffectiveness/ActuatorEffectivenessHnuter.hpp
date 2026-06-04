@@ -106,14 +106,27 @@ private:
 	param_t _param_sim_gz_ec_max1{PARAM_INVALID};
 	param_t _param_hn_ctrl_mode{PARAM_INVALID};
 	param_t _param_hn_lqri_debug{PARAM_INVALID};
+	param_t _param_hn_servo_tc{PARAM_INVALID};
+	param_t _param_hn_servo_rate{PARAM_INVALID};
+	param_t _param_hn_servo_lead{PARAM_INVALID};
+	param_t _param_hn_wrate_ff{PARAM_INVALID};
 	int32_t _hn_ctrl_mode{0};
 	int32_t _hn_lqri_debug{0};
+	float _hn_servo_time_constant_s{0.12f};
+	float _hn_servo_rate_limit_rad_s{6.0f};
+	float _hn_servo_lead_s{0.10f};
+	float _hn_wrench_rate_feedforward_scale{0.15f};
 	float _sim_min_velocity{10.f};
 	float _sim_max_velocity{1000.f};
 	float _motor_constant{8.54858e-05f};
 
 	hrt_abstime _last_servo_update{0};
 	matrix::Vector<float, 4> _last_servo_sp{};
+	matrix::Vector<float, 4> _hnuter_servo_command_angle{};
+	matrix::Vector<float, 4> _hnuter_servo_estimated_angle{};
+	matrix::Vector<float, 4> _hnuter_servo_rate_command{};
+	bool _hnuter_servo_delay_initialized{false};
+	bool _hnuter_wrench_rate_mode_prev{false};
 
 	hrt_abstime _last_differential_update{0};
 	hrt_abstime _differential_debug_time{0};
