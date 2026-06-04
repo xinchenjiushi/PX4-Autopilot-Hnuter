@@ -394,8 +394,13 @@ bool MulticopterRateControl::runHnuterControl(const vehicle_angular_velocity_s &
 
 	matrix::Vector3f f_body{};
 	matrix::Vector3f tau_c{};
+	matrix::Vector3f force_derivative_body{};
+	matrix::Vector3f torque_derivative_body{};
+	matrix::Vector3f body_jerk{};
+	matrix::Vector3f angular_jerk{};
 	const int32_t hn_ctrl_mode = _param_hn_ctrl_mode.get();
 	bool control_ok = false;
+	bool publish_wrench_rate = false;
 
 	if (hn_ctrl_mode == 0) {
 		_hnuter_lqri_fallback_warned = false;
@@ -467,6 +472,22 @@ bool MulticopterRateControl::runHnuterControl(const vehicle_angular_velocity_s &
 		control_ok = runHnuterPidControl(angular_velocity, dt, rates, odom, att, traj_sp, att_sp, have_att_sp,
 						 f_body, tau_c);
 
+	} else if (hn_ctrl_mode == 3 && have_accel) {
+		_hnuter_lqri_fallback_warned = false;
+		control_ok = runHnuterLqriControl(angular_velocity, dt, rates, odom, att, traj_sp, att_sp, accel, have_att_sp,
+						  1.f, f_body, tau_c, &force_derivative_body, &torque_derivative_body,
+						  &body_jerk, &angular_jerk);
+		publish_wrench_rate = control_ok;
+
+	} else if (hn_ctrl_mode == 3) {
+		if (!_hnuter_lqri_fallback_warned) {
+			PX4_WARN("HN_CTRL_MODE 3 needs vehicle_acceleration, falling back to PID");
+			_hnuter_lqri_fallback_warned = true;
+		}
+
+		control_ok = runHnuterPidControl(angular_velocity, dt, rates, odom, att, traj_sp, att_sp, have_att_sp,
+						 f_body, tau_c);
+
 	} else {
 		if (!_hnuter_lqri_fallback_warned) {
 			PX4_WARN("Unsupported HN_CTRL_MODE, falling back to PID");
@@ -500,6 +521,21 @@ bool MulticopterRateControl::runHnuterControl(const vehicle_angular_velocity_s &
 	vehicle_torque_setpoint.timestamp_sample = angular_velocity.timestamp_sample;
 	vehicle_torque_setpoint.timestamp = vehicle_thrust_setpoint.timestamp;
 	_vehicle_torque_setpoint_pub.publish(vehicle_torque_setpoint);
+
+	if (publish_wrench_rate) {
+		hnuter_wrench_rate_setpoint_s wrench_rate_setpoint{};
+		wrench_rate_setpoint.timestamp_sample = angular_velocity.timestamp_sample;
+		wrench_rate_setpoint.timestamp = vehicle_thrust_setpoint.timestamp;
+
+		for (int i = 0; i < 3; i++) {
+			wrench_rate_setpoint.force_derivative[i] = force_derivative_body(i);
+			wrench_rate_setpoint.torque_derivative[i] = torque_derivative_body(i);
+			wrench_rate_setpoint.body_jerk[i] = body_jerk(i);
+			wrench_rate_setpoint.angular_jerk[i] = angular_jerk(i);
+		}
+
+		_hnuter_wrench_rate_setpoint_pub.publish(wrench_rate_setpoint);
+	}
 
 	updateActuatorControlsStatus(vehicle_torque_setpoint, dt);
 	return true;
@@ -686,7 +722,9 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 		const matrix::Vector3f &rates, const vehicle_odometry_s &odom, const vehicle_attitude_s &att,
 		const trajectory_setpoint_s &traj_sp, const vehicle_attitude_setpoint_s &att_sp,
 		const vehicle_acceleration_s &accel, bool have_att_sp, float torque_blend,
-		matrix::Vector3f &f_body, matrix::Vector3f &tau_c)
+		matrix::Vector3f &f_body, matrix::Vector3f &tau_c,
+		matrix::Vector3f *force_derivative_body, matrix::Vector3f *torque_derivative_body,
+		matrix::Vector3f *body_jerk, matrix::Vector3f *angular_jerk)
 {
 	const hrt_abstime now = angular_velocity.timestamp_sample;
 	const hnuter::ModelParams model = hnuter::modelParams();
@@ -934,9 +972,42 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 
 	const matrix::Vector3f inertia = model.inertia;
 	const matrix::Vector3f angular_momentum{inertia(0) * rates(0), inertia(1) * rates(1), inertia(2) * rates(2)};
-	tau_c = Vector3f{inertia(0) * _hnuter_lqri_ang_acc_des(0),
-			 inertia(1) * _hnuter_lqri_ang_acc_des(1),
-			 inertia(2) * _hnuter_lqri_ang_acc_des(2)} + rates.cross(angular_momentum);
+	const matrix::Vector3f angular_acc_momentum{inertia(0) * _hnuter_lqri_ang_acc_des(0),
+			inertia(1) * _hnuter_lqri_ang_acc_des(1),
+			inertia(2) * _hnuter_lqri_ang_acc_des(2)};
+	tau_c = angular_acc_momentum + rates.cross(angular_momentum);
+
+	if (force_derivative_body != nullptr || torque_derivative_body != nullptr || body_jerk != nullptr || angular_jerk != nullptr) {
+		matrix::Vector3f body_jerk_cmd = R.transpose() * jerk_des;
+		matrix::Vector3f force_derivative_cmd = R.transpose() * (model.mass * jerk_des) - rates.cross(f_body);
+		matrix::Vector3f torque_derivative_cmd =
+			Vector3f{inertia(0) * angular_jerk_des(0), inertia(1) * angular_jerk_des(1), inertia(2) * angular_jerk_des(2)}
+			+ _hnuter_lqri_ang_acc_des.cross(angular_momentum)
+			+ rates.cross(angular_acc_momentum);
+
+		if (tilt_suppress_active || attitude_recovery_active) {
+			body_jerk_cmd(0) = 0.f;
+			body_jerk_cmd(1) = 0.f;
+			force_derivative_cmd(0) = 0.f;
+			force_derivative_cmd(1) = 0.f;
+		}
+
+		if (force_derivative_body != nullptr) {
+			*force_derivative_body = force_derivative_cmd;
+		}
+
+		if (torque_derivative_body != nullptr) {
+			*torque_derivative_body = torque_derivative_cmd;
+		}
+
+		if (body_jerk != nullptr) {
+			*body_jerk = body_jerk_cmd;
+		}
+
+		if (angular_jerk != nullptr) {
+			*angular_jerk = angular_jerk_des;
+		}
+	}
 
 	constrainVector3f(f_body, Vector3f{model.max_front_thrust, model.max_front_thrust, model.mass * model.gravity * 2.f});
 	constrainVector3f(tau_c, Vector3f{model.max_front_thrust * model.l1, model.max_tail_thrust * model.l2,

@@ -51,6 +51,7 @@
 
 #include <uORB/Subscription.hpp>
 #include <uORB/topics/vehicle_control_mode.h>
+#include <uORB/topics/hnuter_wrench_rate_setpoint.h>
 #include <uORB/topics/vehicle_land_detected.h>
 
 class ActuatorEffectivenessHnuter : public ModuleParams, public ActuatorEffectiveness
@@ -99,6 +100,7 @@ private:
 
 	uORB::Subscription _vehicle_land_detected_sub{ORB_ID(vehicle_land_detected)};
 	bool _landed{true};
+	uORB::Subscription _hnuter_wrench_rate_setpoint_sub{ORB_ID(hnuter_wrench_rate_setpoint)};
 
 	param_t _param_sim_gz_ec_min1{PARAM_INVALID};
 	param_t _param_sim_gz_ec_max1{PARAM_INVALID};

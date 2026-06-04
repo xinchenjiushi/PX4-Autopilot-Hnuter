@@ -374,7 +374,17 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 	theta1 = math::constrain(theta1, -theta_limit, theta_limit);
 	theta2 = math::constrain(theta2, -theta_limit, theta_limit);
 
-	const bool differential_allocation_active = _hn_ctrl_mode == 2;
+	hnuter_wrench_rate_setpoint_s wrench_rate_sp{};
+	const bool wrench_rate_allocation_scaffold_active = _hn_ctrl_mode == 3;
+	bool have_wrench_rate_sp = false;
+
+	if (wrench_rate_allocation_scaffold_active && _hnuter_wrench_rate_setpoint_sub.copy(&wrench_rate_sp)) {
+		have_wrench_rate_sp = (wrench_rate_sp.timestamp != 0)
+				       && (now >= wrench_rate_sp.timestamp)
+				       && (now - wrench_rate_sp.timestamp < 200000);
+	}
+
+	const bool differential_allocation_active = _hn_ctrl_mode == 2 || _hn_ctrl_mode == 3;
 
 	if (differential_allocation_active) {
 		matrix::Vector<float, 7> actuator_target{};
@@ -487,6 +497,15 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 				 (double)_differential_allocation_state(2), (double)_differential_allocation_state(3),
 				 (double)_differential_allocation_state(4), (double)_differential_allocation_state(5),
 				 (double)_differential_allocation_state(6));
+
+			if (wrench_rate_allocation_scaffold_active) {
+				PX4_INFO("HN RATE fdot %.2f %.2f %.2f | tdot %.2f %.2f %.2f | fresh %d",
+					 (double)wrench_rate_sp.force_derivative[0], (double)wrench_rate_sp.force_derivative[1],
+					 (double)wrench_rate_sp.force_derivative[2],
+					 (double)wrench_rate_sp.torque_derivative[0], (double)wrench_rate_sp.torque_derivative[1],
+					 (double)wrench_rate_sp.torque_derivative[2], (int)have_wrench_rate_sp);
+			}
+
 			_differential_debug_time = now;
 		}
 

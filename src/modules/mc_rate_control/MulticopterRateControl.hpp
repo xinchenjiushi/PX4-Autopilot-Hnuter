@@ -63,6 +63,7 @@
 #include <uORB/topics/vehicle_status.h>
 #include <uORB/topics/vehicle_thrust_setpoint.h>
 #include <uORB/topics/vehicle_torque_setpoint.h>
+#include <uORB/topics/hnuter_wrench_rate_setpoint.h>
 #include <uORB/topics/trajectory_setpoint.h>
 #include <uORB/topics/vehicle_acceleration.h>
 #include <uORB/topics/vehicle_odometry.h>
@@ -104,7 +105,11 @@ private:
 				  const vehicle_odometry_s &odom, const vehicle_attitude_s &att,
 				  const trajectory_setpoint_s &traj_sp, const vehicle_attitude_setpoint_s &att_sp,
 				  const vehicle_acceleration_s &accel, bool have_att_sp, float torque_blend,
-				  matrix::Vector3f &f_body, matrix::Vector3f &tau_c);
+				  matrix::Vector3f &f_body, matrix::Vector3f &tau_c,
+				  matrix::Vector3f *force_derivative_body = nullptr,
+				  matrix::Vector3f *torque_derivative_body = nullptr,
+				  matrix::Vector3f *body_jerk = nullptr,
+				  matrix::Vector3f *angular_jerk = nullptr);
 	void resetHnuterControllerState();
 
 	RateControl _rate_control; ///< class for rate control calculations
@@ -131,6 +136,7 @@ private:
 	uORB::Publication<vehicle_rates_setpoint_s>	_vehicle_rates_setpoint_pub{ORB_ID(vehicle_rates_setpoint)};
 	uORB::Publication<vehicle_thrust_setpoint_s>	_vehicle_thrust_setpoint_pub;
 	uORB::Publication<vehicle_torque_setpoint_s>	_vehicle_torque_setpoint_pub;
+	uORB::Publication<hnuter_wrench_rate_setpoint_s> _hnuter_wrench_rate_setpoint_pub{ORB_ID(hnuter_wrench_rate_setpoint)};
 
 	vehicle_control_mode_s	_vehicle_control_mode{};
 	vehicle_status_s	_vehicle_status{};
