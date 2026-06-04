@@ -313,13 +313,13 @@ PARAM_DEFINE_FLOAT(MC_YAW_TQ_CUTOFF, 2.f);
  * integrated controller behavior. LQRI force/torque replaces the PID force and
  * torque calculation while reusing the current HNUTER allocator. Differential
  * allocation uses the LQRI force/torque controller with actuator-state
- * integration in the HNUTER allocator. Wrench-rate allocation publishes the
- * jerk-derived force/torque derivatives for the next paper-aligned allocator.
+ * integration in the HNUTER allocator. Wrench-rate allocation consumes the
+ * jerk-derived force/torque derivatives and integrates actuator rates.
  *
  * @value 0 PID force/torque controller
  * @value 1 LQRI force/torque controller
  * @value 2 LQRI differential allocation (experimental)
- * @value 3 LQRI wrench-rate differential allocation scaffold
+ * @value 3 LQRI wrench-rate differential allocation (experimental)
  * @min 0
  * @max 3
  * @group Multicopter Rate Control

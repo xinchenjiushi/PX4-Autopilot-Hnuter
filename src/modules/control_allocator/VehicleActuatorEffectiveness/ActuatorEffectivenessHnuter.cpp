@@ -97,6 +97,28 @@ static void constrainDifferentialAllocationState(matrix::Vector<float, 7> &state
 	state(6) = math::constrain(state(6), -theta_limit, theta_limit);
 }
 
+static float differentialAllocationStateRateLimit(int index, const hnuter::ModelParams &model)
+{
+	if (index < 2) {
+		return model.front_thrust_rate_limit_n_s;
+	}
+
+	if (index == 2) {
+		return model.tail_thrust_rate_limit_n_s;
+	}
+
+	return model.servo_rate_limit_rad_s;
+}
+
+static void constrainDifferentialAllocationStateRate(matrix::Vector<float, 7> &state_rate,
+		const hnuter::ModelParams &model)
+{
+	for (int i = 0; i < 7; i++) {
+		const float rate_limit = differentialAllocationStateRateLimit(i, model);
+		state_rate(i) = math::constrain(state_rate(i), -rate_limit, rate_limit);
+	}
+}
+
 static matrix::Vector<float, 6> actuatorStateToWrench(const matrix::Vector<float, 7> &state,
 		const hnuter::ModelParams &model)
 {
@@ -375,10 +397,10 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 	theta2 = math::constrain(theta2, -theta_limit, theta_limit);
 
 	hnuter_wrench_rate_setpoint_s wrench_rate_sp{};
-	const bool wrench_rate_allocation_scaffold_active = _hn_ctrl_mode == 3;
+	const bool wrench_rate_allocation_active = _hn_ctrl_mode == 3;
 	bool have_wrench_rate_sp = false;
 
-	if (wrench_rate_allocation_scaffold_active && _hnuter_wrench_rate_setpoint_sub.copy(&wrench_rate_sp)) {
+	if (wrench_rate_allocation_active && _hnuter_wrench_rate_setpoint_sub.copy(&wrench_rate_sp)) {
 		have_wrench_rate_sp = (wrench_rate_sp.timestamp != 0)
 				       && (now >= wrench_rate_sp.timestamp)
 				       && (now - wrench_rate_sp.timestamp < 200000);
@@ -401,6 +423,9 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 		matrix::Vector<float, 6> wrench_error{};
 		bool inverse_ok = true;
 		float differential_dt = 0.f;
+		bool using_wrench_rate_allocation = false;
+		matrix::Vector<float, 6> commanded_wrench_rate{};
+		matrix::Vector<float, 7> allocated_state_rate{};
 
 		if (_last_differential_update != 0) {
 			differential_dt = math::constrain((now - _last_differential_update) / 1e6f, 0.f, 0.2f);
@@ -428,10 +453,27 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 
 			matrix::Matrix<float, 13, 7> augmented{};
 			matrix::Vector<float, 13> augmented_error{};
+			matrix::Vector<float, 13> rate_augmented_error{};
+
+			if (wrench_rate_allocation_active && have_wrench_rate_sp) {
+				using_wrench_rate_allocation = true;
+
+				for (int i = 0; i < 3; i++) {
+					commanded_wrench_rate(i) = wrench_rate_sp.force_derivative[i];
+					commanded_wrench_rate(i + 3) = wrench_rate_sp.torque_derivative[i];
+				}
+
+				for (int row = 0; row < 6; row++) {
+					const float max_wrench_rate = math::max(wrench_scale(row) * 2.f, 1.f);
+					commanded_wrench_rate(row) = math::constrain(commanded_wrench_rate(row),
+									  -max_wrench_rate, max_wrench_rate);
+				}
+			}
 
 			for (int row = 0; row < 6; row++) {
 				const float scale = math::max(wrench_scale(row), 1.f);
 				augmented_error(row) = wrench_error(row) / scale;
+				rate_augmented_error(row) = commanded_wrench_rate(row) / scale;
 
 				for (int col = 0; col < 7; col++) {
 					augmented(row, col) = jacobian(row, col) / scale;
@@ -452,9 +494,17 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 
 			if (inverse_ok) {
 				_differential_allocation_inverse_warned = false;
+				const matrix::Vector<float, 7> allocation_solution = augmented_inverse * augmented_error;
 				const matrix::Vector<float, 7> delta_state =
-					(augmented_inverse * augmented_error) * math::constrain(model.differential_allocation_gain, 0.f, 2.f);
+					allocation_solution * math::constrain(model.differential_allocation_gain, 0.f, 2.f);
 				proposed_state = _differential_allocation_state + delta_state;
+
+				if (using_wrench_rate_allocation) {
+					constexpr float wrench_rate_feedforward_scale = 0.15f;
+					allocated_state_rate = (augmented_inverse * rate_augmented_error) * wrench_rate_feedforward_scale;
+					constrainDifferentialAllocationStateRate(allocated_state_rate, model);
+					proposed_state += allocated_state_rate * differential_dt;
+				}
 
 			} else if (!_differential_allocation_inverse_warned) {
 				PX4_WARN("HNUTER differential allocation inverse failed, using static target");
@@ -498,12 +548,16 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 				 (double)_differential_allocation_state(4), (double)_differential_allocation_state(5),
 				 (double)_differential_allocation_state(6));
 
-			if (wrench_rate_allocation_scaffold_active) {
+			if (wrench_rate_allocation_active) {
 				PX4_INFO("HN RATE fdot %.2f %.2f %.2f | tdot %.2f %.2f %.2f | fresh %d",
-					 (double)wrench_rate_sp.force_derivative[0], (double)wrench_rate_sp.force_derivative[1],
-					 (double)wrench_rate_sp.force_derivative[2],
-					 (double)wrench_rate_sp.torque_derivative[0], (double)wrench_rate_sp.torque_derivative[1],
-					 (double)wrench_rate_sp.torque_derivative[2], (int)have_wrench_rate_sp);
+					 (double)commanded_wrench_rate(0), (double)commanded_wrench_rate(1), (double)commanded_wrench_rate(2),
+					 (double)commanded_wrench_rate(3), (double)commanded_wrench_rate(4), (double)commanded_wrench_rate(5),
+					 (int)have_wrench_rate_sp);
+				PX4_INFO("HN RATE actuator F2/F1/F3 %.1f %.1f %.1f | a2/a1 %.2f %.2f | t2/t1 %.2f %.2f | alloc %d",
+					 (double)allocated_state_rate(0), (double)allocated_state_rate(1), (double)allocated_state_rate(2),
+					 (double)allocated_state_rate(3), (double)allocated_state_rate(4),
+					 (double)allocated_state_rate(5), (double)allocated_state_rate(6),
+					 (int)using_wrench_rate_allocation);
 			}
 
 			_differential_debug_time = now;
