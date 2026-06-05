@@ -584,11 +584,11 @@ PARAM_DEFINE_INT32(HN_LQRI_DEBUG, 0);
 PARAM_DEFINE_FLOAT(HN_SERVO_TC, 0.12f);
 
 /**
- * HNUTER servo physical rate limit
+ * HNUTER servo rate limit
  *
- * Maximum estimated physical tilt-servo angular speed used by the HNUTER mode
- * 3 delay model and actuator-rate allocation. This is not the PX4 command slew
- * limit; mode 3 may command ahead of the estimate to compensate lag.
+ * Maximum tilt-servo angular speed used by the HNUTER mode 3 delay model,
+ * actuator-rate allocation, and command integration. Mode 3 may still command
+ * ahead of the estimate through HN_SERVO_LEAD, bounded by HN_SERVO_LAG_MAX.
  *
  * @min 0.5
  * @max 50.0
@@ -640,3 +640,30 @@ PARAM_DEFINE_FLOAT(HN_SERVO_LAG_MAX, 0.20f);
  * @group Multicopter Rate Control
  */
 PARAM_DEFINE_FLOAT(HN_WRATE_FF, 0.05f);
+
+/**
+ * HNUTER front thrust rate limit
+ *
+ * Maximum front-rotor thrust-state rate used by the HNUTER mode 3
+ * actuator-rate integration. This keeps wrench-rate allocation from injecting
+ * high-frequency differential thrust into the front rotors.
+ *
+ * @min 10.0
+ * @max 1000.0
+ * @decimal 1
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_FTHR_RATE, 120.0f);
+
+/**
+ * HNUTER tail thrust rate limit
+ *
+ * Maximum tail-motor thrust-state rate used by the HNUTER mode 3 actuator-rate
+ * integration.
+ *
+ * @min 10.0
+ * @max 1000.0
+ * @decimal 1
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_TTHR_RATE, 80.0f);

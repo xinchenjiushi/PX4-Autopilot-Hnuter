@@ -75,6 +75,25 @@ void constrainVector3f(Vector3f &v, const Vector3f &limit)
 	}
 }
 
+void suppressDerivativeAwayFromLimit(const Vector3f &value, const Vector3f &limit, Vector3f &derivative)
+{
+	for (int i = 0; i < 3; i++) {
+		const float axis_limit = fabsf(limit(i));
+
+		if (axis_limit <= 1e-6f) {
+			derivative(i) = 0.f;
+			continue;
+		}
+
+		const bool at_positive_limit = value(i) >= axis_limit - 1e-3f;
+		const bool at_negative_limit = value(i) <= -axis_limit + 1e-3f;
+
+		if ((at_positive_limit && derivative(i) > 0.f) || (at_negative_limit && derivative(i) < 0.f)) {
+			derivative(i) = 0.f;
+		}
+	}
+}
+
 void updateVectorLowPass(Vector3f &state, const Vector3f &input, float dt, float time_constant)
 {
 	const float tc = math::max(time_constant, 0.f);
@@ -977,6 +996,11 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 			inertia(2) * _hnuter_lqri_ang_acc_des(2)};
 	tau_c = angular_acc_momentum + rates.cross(angular_momentum);
 
+	const Vector3f force_limits{model.max_front_thrust, model.max_front_thrust, model.mass * model.gravity * 2.f};
+	const Vector3f torque_limits{model.max_front_thrust * model.l1, model.max_tail_thrust * model.l2, 0.5f};
+	constrainVector3f(f_body, force_limits);
+	constrainVector3f(tau_c, torque_limits);
+
 	if (force_derivative_body != nullptr || torque_derivative_body != nullptr || body_jerk != nullptr || angular_jerk != nullptr) {
 		matrix::Vector3f body_jerk_cmd = R.transpose() * jerk_des;
 		matrix::Vector3f force_derivative_cmd = R.transpose() * (model.mass * jerk_des) - rates.cross(f_body);
@@ -991,6 +1015,9 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 			force_derivative_cmd(0) = 0.f;
 			force_derivative_cmd(1) = 0.f;
 		}
+
+		suppressDerivativeAwayFromLimit(f_body, force_limits, force_derivative_cmd);
+		suppressDerivativeAwayFromLimit(tau_c, torque_limits, torque_derivative_cmd);
 
 		if (force_derivative_body != nullptr) {
 			*force_derivative_body = force_derivative_cmd;
@@ -1008,11 +1035,6 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 			*angular_jerk = angular_jerk_des;
 		}
 	}
-
-	constrainVector3f(f_body, Vector3f{model.max_front_thrust, model.max_front_thrust, model.mass * model.gravity * 2.f});
-	constrainVector3f(tau_c, Vector3f{model.max_front_thrust * model.l1, model.max_tail_thrust * model.l2,
-					 model.max_front_thrust * model.l1});
-	tau_c(2) = math::constrain(tau_c(2), -0.5f, 0.5f);
 
 	if (_param_hn_lqri_debug.get() > 0 && now - _hnuter_lqri_debug_time > 1_s) {
 		PX4_INFO("HN LQRI err p %.2f %.2f %.2f | v %.2f %.2f %.2f | aerr %.2f %.2f %.2f",

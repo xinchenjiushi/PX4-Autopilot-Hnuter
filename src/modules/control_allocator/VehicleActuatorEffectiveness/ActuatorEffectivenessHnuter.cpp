@@ -193,6 +193,8 @@ ActuatorEffectivenessHnuter::ActuatorEffectivenessHnuter(ModuleParams *parent)
 	_param_hn_servo_lead = param_find("HN_SERVO_LEAD");
 	_param_hn_servo_lag_max = param_find("HN_SERVO_LAG_MAX");
 	_param_hn_wrate_ff = param_find("HN_WRATE_FF");
+	_param_hn_fthr_rate = param_find("HN_FTHR_RATE");
+	_param_hn_tthr_rate = param_find("HN_TTHR_RATE");
 
 	updateParams();
 	setFlightPhase(FlightPhase::HOVER_FLIGHT);
@@ -271,6 +273,22 @@ void ActuatorEffectivenessHnuter::updateParams()
 
 		if (param_get(_param_hn_wrate_ff, &wrench_rate_feedforward) == 0) {
 			_hn_wrench_rate_feedforward_scale = math::constrain(wrench_rate_feedforward, 0.0f, 1.0f);
+		}
+	}
+
+	if (_param_hn_fthr_rate != PARAM_INVALID) {
+		float front_thrust_rate = 0.f;
+
+		if (param_get(_param_hn_fthr_rate, &front_thrust_rate) == 0) {
+			_hn_front_thrust_rate_limit_n_s = math::constrain(front_thrust_rate, 10.f, 1000.f);
+		}
+	}
+
+	if (_param_hn_tthr_rate != PARAM_INVALID) {
+		float tail_thrust_rate = 0.f;
+
+		if (param_get(_param_hn_tthr_rate, &tail_thrust_rate) == 0) {
+			_hn_tail_thrust_rate_limit_n_s = math::constrain(tail_thrust_rate, 10.f, 1000.f);
 		}
 	}
 }
@@ -457,6 +475,15 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 	}
 
 	const bool differential_allocation_active = _hn_ctrl_mode == 2 || _hn_ctrl_mode == 3;
+	const float servo_command_rate_limit_rad_s = wrench_rate_allocation_active ?
+			_hn_servo_rate_limit_rad_s : model.servo_rate_limit_rad_s;
+	hnuter::ModelParams actuator_rate_model = model;
+
+	if (wrench_rate_allocation_active) {
+		actuator_rate_model.front_thrust_rate_limit_n_s = _hn_front_thrust_rate_limit_n_s;
+		actuator_rate_model.tail_thrust_rate_limit_n_s = _hn_tail_thrust_rate_limit_n_s;
+		actuator_rate_model.servo_rate_limit_rad_s = servo_command_rate_limit_rad_s;
+	}
 
 	if (!wrench_rate_allocation_active && _hnuter_wrench_rate_mode_prev) {
 		_hnuter_servo_command_angle.setZero();
@@ -599,9 +626,7 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 				if (using_wrench_rate_allocation) {
 					allocated_state_rate = (augmented_inverse * rate_augmented_error) * _hn_wrench_rate_feedforward_scale;
 
-					hnuter::ModelParams rate_limited_model = model;
-					rate_limited_model.servo_rate_limit_rad_s = _hn_servo_rate_limit_rad_s;
-					constrainDifferentialAllocationStateRate(allocated_state_rate, rate_limited_model);
+					constrainDifferentialAllocationStateRate(allocated_state_rate, actuator_rate_model);
 
 					for (int i = 0; i < 3; i++) {
 						proposed_state(i) += allocated_state_rate(i) * differential_dt;
@@ -642,15 +667,15 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 			}
 
 			_differential_allocation_state(0) = slewToward(_differential_allocation_state(0), proposed_state(0),
-							  model.front_thrust_rate_limit_n_s, differential_dt);
+							  actuator_rate_model.front_thrust_rate_limit_n_s, differential_dt);
 			_differential_allocation_state(1) = slewToward(_differential_allocation_state(1), proposed_state(1),
-							  model.front_thrust_rate_limit_n_s, differential_dt);
+							  actuator_rate_model.front_thrust_rate_limit_n_s, differential_dt);
 			_differential_allocation_state(2) = slewToward(_differential_allocation_state(2), proposed_state(2),
-							  model.tail_thrust_rate_limit_n_s, differential_dt);
+							  actuator_rate_model.tail_thrust_rate_limit_n_s, differential_dt);
 
 			for (int i = 3; i < 7; i++) {
 				_differential_allocation_state(i) = slewToward(_differential_allocation_state(i), proposed_state(i),
-								      model.servo_rate_limit_rad_s, differential_dt);
+								      actuator_rate_model.servo_rate_limit_rad_s, differential_dt);
 			}
 
 			constrainDifferentialAllocationState(_differential_allocation_state, model, alpha_limit, theta_limit);
@@ -711,6 +736,10 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 					 (double)_hn_servo_time_constant_s, (double)_hn_servo_lead_s,
 					 (double)_hn_servo_lag_limit_rad,
 					 (double)_hn_wrench_rate_feedforward_scale);
+				PX4_INFO("HN RATE limits front %.1f tail %.1f servo %.1f",
+					 (double)actuator_rate_model.front_thrust_rate_limit_n_s,
+					 (double)actuator_rate_model.tail_thrust_rate_limit_n_s,
+					 (double)actuator_rate_model.servo_rate_limit_rad_s);
 			}
 
 			_differential_debug_time = now;
@@ -771,7 +800,7 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 		servo_sp(3) = math::constrain(theta1 / angle_max, -1.0f, 1.0f);
 
 		if (_last_servo_update != 0 && dt > 0.f) {
-			const float max_delta = (model.servo_rate_limit_rad_s * dt) / angle_max;
+			const float max_delta = (servo_command_rate_limit_rad_s * dt) / angle_max;
 
 			for (int i = 0; i < 4; i++) {
 				servo_sp(i) = math::constrain(servo_sp(i), _last_servo_sp(i) - max_delta, _last_servo_sp(i) + max_delta);
