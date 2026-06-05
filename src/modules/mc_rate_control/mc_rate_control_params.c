@@ -610,7 +610,23 @@ PARAM_DEFINE_FLOAT(HN_SERVO_RATE, 6.0f);
  * @decimal 2
  * @group Multicopter Rate Control
  */
-PARAM_DEFINE_FLOAT(HN_SERVO_LEAD, 0.10f);
+PARAM_DEFINE_FLOAT(HN_SERVO_LEAD, 0.05f);
+
+/**
+ * HNUTER maximum servo command lead
+ *
+ * Maximum allowed difference between the commanded tilt angle and the estimated
+ * physical tilt angle in HNUTER mode 3. This bounds the servo-delay
+ * compensation so the allocator cannot command unrealistically far ahead of
+ * the simulated or physical servo.
+ *
+ * @min 0.0
+ * @max 1.57
+ * @unit rad
+ * @decimal 2
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_SERVO_LAG_MAX, 0.20f);
 
 /**
  * HNUTER wrench-rate feed-forward scale
@@ -623,4 +639,4 @@ PARAM_DEFINE_FLOAT(HN_SERVO_LEAD, 0.10f);
  * @decimal 2
  * @group Multicopter Rate Control
  */
-PARAM_DEFINE_FLOAT(HN_WRATE_FF, 0.15f);
+PARAM_DEFINE_FLOAT(HN_WRATE_FF, 0.05f);

@@ -191,6 +191,7 @@ ActuatorEffectivenessHnuter::ActuatorEffectivenessHnuter(ModuleParams *parent)
 	_param_hn_servo_tc = param_find("HN_SERVO_TC");
 	_param_hn_servo_rate = param_find("HN_SERVO_RATE");
 	_param_hn_servo_lead = param_find("HN_SERVO_LEAD");
+	_param_hn_servo_lag_max = param_find("HN_SERVO_LAG_MAX");
 	_param_hn_wrate_ff = param_find("HN_WRATE_FF");
 
 	updateParams();
@@ -254,6 +255,14 @@ void ActuatorEffectivenessHnuter::updateParams()
 
 		if (param_get(_param_hn_servo_lead, &servo_lead) == 0) {
 			_hn_servo_lead_s = math::constrain(servo_lead, 0.0f, 0.50f);
+		}
+	}
+
+	if (_param_hn_servo_lag_max != PARAM_INVALID) {
+		float servo_lag_limit = 0.f;
+
+		if (param_get(_param_hn_servo_lag_max, &servo_lag_limit) == 0) {
+			_hn_servo_lag_limit_rad = math::constrain(servo_lag_limit, 0.0f, 1.57f);
 		}
 	}
 
@@ -542,10 +551,14 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 			if (wrench_rate_allocation_active && have_wrench_rate_sp) {
 				using_wrench_rate_allocation = true;
 
-				for (int i = 0; i < 3; i++) {
-					commanded_wrench_rate(i) = wrench_rate_sp.force_derivative[i];
-					commanded_wrench_rate(i + 3) = wrench_rate_sp.torque_derivative[i];
-				}
+				// Convert body-frame FRD derivatives into the allocator's internal W convention below:
+				// W = [fx, -fy, -fz, tx, -ty, -tz].
+				commanded_wrench_rate(0) = wrench_rate_sp.force_derivative[0];
+				commanded_wrench_rate(1) = -wrench_rate_sp.force_derivative[1];
+				commanded_wrench_rate(2) = -wrench_rate_sp.force_derivative[2];
+				commanded_wrench_rate(3) = wrench_rate_sp.torque_derivative[0];
+				commanded_wrench_rate(4) = -wrench_rate_sp.torque_derivative[1];
+				commanded_wrench_rate(5) = -wrench_rate_sp.torque_derivative[2];
 
 				for (int row = 0; row < 6; row++) {
 					const float max_wrench_rate = math::max(wrench_scale(row) * 2.f, 1.f);
@@ -619,6 +632,15 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 
 			constrainDifferentialAllocationState(proposed_state, model, alpha_limit, theta_limit);
 
+			if (wrench_rate_allocation_active && _hnuter_servo_delay_initialized) {
+				for (int i = 3; i < 7; i++) {
+					const float estimated_servo_angle = _hnuter_servo_estimated_angle(i - 3);
+					proposed_state(i) = math::constrain(proposed_state(i),
+									    estimated_servo_angle - _hn_servo_lag_limit_rad,
+									    estimated_servo_angle + _hn_servo_lag_limit_rad);
+				}
+			}
+
 			_differential_allocation_state(0) = slewToward(_differential_allocation_state(0), proposed_state(0),
 							  model.front_thrust_rate_limit_n_s, differential_dt);
 			_differential_allocation_state(1) = slewToward(_differential_allocation_state(1), proposed_state(1),
@@ -664,7 +686,7 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 				 (double)_differential_allocation_state(6));
 
 			if (wrench_rate_allocation_active) {
-				PX4_INFO("HN RATE fdot %.2f %.2f %.2f | tdot %.2f %.2f %.2f | fresh %d",
+				PX4_INFO("HN RATE Wdot f %.2f %.2f %.2f | t %.2f %.2f %.2f | fresh %d",
 					 (double)commanded_wrench_rate(0), (double)commanded_wrench_rate(1), (double)commanded_wrench_rate(2),
 					 (double)commanded_wrench_rate(3), (double)commanded_wrench_rate(4), (double)commanded_wrench_rate(5),
 					 (int)have_wrench_rate_sp);
@@ -683,10 +705,11 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 					 (double)(_hnuter_servo_command_angle(2) - _hnuter_servo_estimated_angle(2)),
 					 (double)_hnuter_servo_command_angle(3), (double)_hnuter_servo_estimated_angle(3),
 					 (double)(_hnuter_servo_command_angle(3) - _hnuter_servo_estimated_angle(3)));
-				PX4_INFO("HN SERVO rate a2/a1/t2/t1 %.2f %.2f %.2f %.2f | tc %.2f lead %.2f ff %.2f",
+				PX4_INFO("HN SERVO rate a2/a1/t2/t1 %.2f %.2f %.2f %.2f | tc %.2f lead %.2f lag %.2f ff %.2f",
 					 (double)_hnuter_servo_rate_command(0), (double)_hnuter_servo_rate_command(1),
 					 (double)_hnuter_servo_rate_command(2), (double)_hnuter_servo_rate_command(3),
 					 (double)_hn_servo_time_constant_s, (double)_hn_servo_lead_s,
+					 (double)_hn_servo_lag_limit_rad,
 					 (double)_hn_wrench_rate_feedforward_scale);
 			}
 

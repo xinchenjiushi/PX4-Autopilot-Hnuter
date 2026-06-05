@@ -109,13 +109,15 @@ private:
 	param_t _param_hn_servo_tc{PARAM_INVALID};
 	param_t _param_hn_servo_rate{PARAM_INVALID};
 	param_t _param_hn_servo_lead{PARAM_INVALID};
+	param_t _param_hn_servo_lag_max{PARAM_INVALID};
 	param_t _param_hn_wrate_ff{PARAM_INVALID};
 	int32_t _hn_ctrl_mode{0};
 	int32_t _hn_lqri_debug{0};
 	float _hn_servo_time_constant_s{0.12f};
 	float _hn_servo_rate_limit_rad_s{6.0f};
-	float _hn_servo_lead_s{0.10f};
-	float _hn_wrench_rate_feedforward_scale{0.15f};
+	float _hn_servo_lead_s{0.05f};
+	float _hn_servo_lag_limit_rad{0.20f};
+	float _hn_wrench_rate_feedforward_scale{0.05f};
 	float _sim_min_velocity{10.f};
 	float _sim_max_velocity{1000.f};
 	float _motor_constant{8.54858e-05f};
