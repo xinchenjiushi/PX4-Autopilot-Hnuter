@@ -530,6 +530,21 @@ PARAM_DEFINE_FLOAT(HN_LQRI_AA_LEAK, 1.2f);
 PARAM_DEFINE_FLOAT(HN_LQRI_AA_TRK, 8.0f);
 
 /**
+ * HNUTER yaw torque limit
+ *
+ * Maximum body yaw torque command used by the HNUTER PID and LQRI controllers.
+ * This is exposed so yaw authority can be calibrated separately from the LQRI
+ * gain structure and the mode 2/3 allocator.
+ *
+ * @min 0.05
+ * @max 10.0
+ * @unit Nm
+ * @decimal 2
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_YAW_TQ_LIM, 0.5f);
+
+/**
  * HNUTER LQRI force blend
  *
  * Blends LQRI force with the PID baseline in HN_CTRL_MODE=1. 0 keeps PID force,
@@ -667,3 +682,18 @@ PARAM_DEFINE_FLOAT(HN_FTHR_RATE, 120.0f);
  * @group Multicopter Rate Control
  */
 PARAM_DEFINE_FLOAT(HN_TTHR_RATE, 80.0f);
+
+/**
+ * HNUTER yaw allocation sign
+ *
+ * Maps body yaw torque into the HNUTER allocator's internal yaw wrench
+ * convention. Use 1 for the current model convention and -1 only when a yaw
+ * sign test shows the simulated or physical vehicle accelerates opposite to
+ * the commanded yaw torque.
+ *
+ * @min -1.0
+ * @max 1.0
+ * @decimal 0
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_YAW_ALLOC_S, 1.0f);

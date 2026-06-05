@@ -195,6 +195,7 @@ ActuatorEffectivenessHnuter::ActuatorEffectivenessHnuter(ModuleParams *parent)
 	_param_hn_wrate_ff = param_find("HN_WRATE_FF");
 	_param_hn_fthr_rate = param_find("HN_FTHR_RATE");
 	_param_hn_tthr_rate = param_find("HN_TTHR_RATE");
+	_param_hn_yaw_alloc_sign = param_find("HN_YAW_ALLOC_S");
 
 	updateParams();
 	setFlightPhase(FlightPhase::HOVER_FLIGHT);
@@ -289,6 +290,14 @@ void ActuatorEffectivenessHnuter::updateParams()
 
 		if (param_get(_param_hn_tthr_rate, &tail_thrust_rate) == 0) {
 			_hn_tail_thrust_rate_limit_n_s = math::constrain(tail_thrust_rate, 10.f, 1000.f);
+		}
+	}
+
+	if (_param_hn_yaw_alloc_sign != PARAM_INVALID) {
+		float yaw_allocation_sign = 1.f;
+
+		if (param_get(_param_hn_yaw_alloc_sign, &yaw_allocation_sign) == 0) {
+			_hn_yaw_allocation_sign = (yaw_allocation_sign < 0.f) ? -1.f : 1.f;
 		}
 	}
 }
@@ -404,7 +413,7 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 	const float fz = -control_sp(5) * (model.mass * model.gravity * 2.0f);
 	const float tx =  control_sp(0) * (model.max_front_thrust * model.l1);
 	const float ty =  control_sp(1) * (model.max_tail_thrust * model.l2);
-	const float tz = -control_sp(2) * (model.max_front_thrust * model.l1);
+	const float tz = -_hn_yaw_allocation_sign * control_sp(2) * (model.max_front_thrust * model.l1);
 
 	float W[6] {fx, fy, fz, tx, ty, tz};
 
@@ -585,7 +594,7 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 				commanded_wrench_rate(2) = -wrench_rate_sp.force_derivative[2];
 				commanded_wrench_rate(3) = wrench_rate_sp.torque_derivative[0];
 				commanded_wrench_rate(4) = -wrench_rate_sp.torque_derivative[1];
-				commanded_wrench_rate(5) = -wrench_rate_sp.torque_derivative[2];
+				commanded_wrench_rate(5) = -_hn_yaw_allocation_sign * wrench_rate_sp.torque_derivative[2];
 
 				for (int row = 0; row < 6; row++) {
 					const float max_wrench_rate = math::max(wrench_scale(row) * 2.f, 1.f);
@@ -704,6 +713,11 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 				 (double)desired_wrench(3), (double)output_wrench(3), (double)output_error(3),
 				 (double)desired_wrench(4), (double)output_wrench(4), (double)output_error(4),
 				 (double)desired_wrench(5), (double)output_wrench(5), (double)output_error(5), (int)inverse_ok);
+			PX4_INFO("HN YAW body tau des/out/err %.3f %.3f %.3f | alloc sign %.0f",
+				 (double)(-_hn_yaw_allocation_sign * desired_wrench(5)),
+				 (double)(-_hn_yaw_allocation_sign * output_wrench(5)),
+				 (double)(-_hn_yaw_allocation_sign * output_error(5)),
+				 (double)_hn_yaw_allocation_sign);
 			PX4_INFO("HN DIFF state F2/F1/F3 %.2f %.2f %.2f | a2/a1 %.2f %.2f | t2/t1 %.2f %.2f",
 				 (double)_differential_allocation_state(0), (double)_differential_allocation_state(1),
 				 (double)_differential_allocation_state(2), (double)_differential_allocation_state(3),

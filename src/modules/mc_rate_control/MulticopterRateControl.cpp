@@ -717,7 +717,8 @@ bool MulticopterRateControl::runHnuterPidControl(const vehicle_angular_velocity_
 	const matrix::Vector3f omega_error = rates - R.transpose() * R_des * target_attitude_rate;
 
 	tau_c = -KR.emult(e_R) - KI.emult(_hnuter_integral_e_R) - Domega.emult(omega_error);
-	tau_c(2) = math::constrain(tau_c(2), -0.5f, 0.5f);
+	const float yaw_torque_limit = math::constrain(_param_hn_yaw_torque_limit.get(), 0.05f, 10.f);
+	tau_c(2) = math::constrain(tau_c(2), -yaw_torque_limit, yaw_torque_limit);
 	return true;
 }
 
@@ -997,7 +998,8 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 	tau_c = angular_acc_momentum + rates.cross(angular_momentum);
 
 	const Vector3f force_limits{model.max_front_thrust, model.max_front_thrust, model.mass * model.gravity * 2.f};
-	const Vector3f torque_limits{model.max_front_thrust * model.l1, model.max_tail_thrust * model.l2, 0.5f};
+	const float yaw_torque_limit = math::constrain(_param_hn_yaw_torque_limit.get(), 0.05f, 10.f);
+	const Vector3f torque_limits{model.max_front_thrust * model.l1, model.max_tail_thrust * model.l2, yaw_torque_limit};
 	constrainVector3f(f_body, force_limits);
 	constrainVector3f(tau_c, torque_limits);
 
@@ -1060,9 +1062,10 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 			 (double)_hnuter_lqri_ang_acc_des(0), (double)_hnuter_lqri_ang_acc_des(1), (double)_hnuter_lqri_ang_acc_des(2),
 			 (double)angular_acc_target(0), (double)angular_acc_target(1), (double)angular_acc_target(2),
 			 (double)angular_acc_tracking, (int)attitude_recovery_active);
-		PX4_INFO("HN LQRI torque %.3f %.3f %.3f | lim rp/y %.1f %.1f | leak %.2f",
+		PX4_INFO("HN LQRI torque %.3f %.3f %.3f | alim rp/y %.1f %.1f | tq_y %.2f | leak %.2f",
 			 (double)tau_c(0), (double)tau_c(1), (double)tau_c(2),
-			 (double)angular_acc_rp_limit, (double)angular_acc_y_limit, (double)angular_acc_leak);
+			 (double)angular_acc_rp_limit, (double)angular_acc_y_limit,
+			 (double)yaw_torque_limit, (double)angular_acc_leak);
 		_hnuter_lqri_debug_time = now;
 	}
 

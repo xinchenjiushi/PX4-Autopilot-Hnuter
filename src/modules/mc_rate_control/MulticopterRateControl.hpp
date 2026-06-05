@@ -230,6 +230,7 @@ private:
 		(ParamFloat<px4::params::HN_LQRI_AA_Y>) _param_hn_lqri_aa_y,
 		(ParamFloat<px4::params::HN_LQRI_AA_LEAK>) _param_hn_lqri_aa_leak,
 		(ParamFloat<px4::params::HN_LQRI_AA_TRK>) _param_hn_lqri_aa_track,
+		(ParamFloat<px4::params::HN_YAW_TQ_LIM>) _param_hn_yaw_torque_limit,
 		(ParamFloat<px4::params::HN_LQRI_F_BLEND>) _param_hn_lqri_f_blend,
 		(ParamFloat<px4::params::HN_LQRI_T_BLEND>) _param_hn_lqri_t_blend,
 		(ParamInt<px4::params::HN_LQRI_DEBUG>) _param_hn_lqri_debug
