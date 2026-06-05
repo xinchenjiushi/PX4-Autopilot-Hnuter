@@ -657,6 +657,21 @@ PARAM_DEFINE_FLOAT(HN_SERVO_LAG_MAX, 0.20f);
 PARAM_DEFINE_FLOAT(HN_WRATE_FF, 0.05f);
 
 /**
+ * HNUTER wrench-rate feedback scale
+ *
+ * Scales the slow static wrench-error correction used by HNUTER mode 3.
+ * Lower values make mode 3 rely more on the jerk-derived wrench-rate
+ * integration path and less on the mode 2 static differential allocation
+ * correction.
+ *
+ * @min 0.0
+ * @max 2.0
+ * @decimal 2
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_WRATE_FB, 0.45f);
+
+/**
  * HNUTER front thrust rate limit
  *
  * Maximum front-rotor thrust-state rate used by the HNUTER mode 3

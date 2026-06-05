@@ -193,6 +193,7 @@ ActuatorEffectivenessHnuter::ActuatorEffectivenessHnuter(ModuleParams *parent)
 	_param_hn_servo_lead = param_find("HN_SERVO_LEAD");
 	_param_hn_servo_lag_max = param_find("HN_SERVO_LAG_MAX");
 	_param_hn_wrate_ff = param_find("HN_WRATE_FF");
+	_param_hn_wrate_fb = param_find("HN_WRATE_FB");
 	_param_hn_fthr_rate = param_find("HN_FTHR_RATE");
 	_param_hn_tthr_rate = param_find("HN_TTHR_RATE");
 	_param_hn_yaw_alloc_sign = param_find("HN_YAW_ALLOC_S");
@@ -274,6 +275,14 @@ void ActuatorEffectivenessHnuter::updateParams()
 
 		if (param_get(_param_hn_wrate_ff, &wrench_rate_feedforward) == 0) {
 			_hn_wrench_rate_feedforward_scale = math::constrain(wrench_rate_feedforward, 0.0f, 1.0f);
+		}
+	}
+
+	if (_param_hn_wrate_fb != PARAM_INVALID) {
+		float wrench_rate_feedback = 0.f;
+
+		if (param_get(_param_hn_wrate_fb, &wrench_rate_feedback) == 0) {
+			_hn_wrench_rate_feedback_scale = math::constrain(wrench_rate_feedback, 0.0f, 2.0f);
 		}
 	}
 
@@ -628,8 +637,11 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 			if (inverse_ok) {
 				_differential_allocation_inverse_warned = false;
 				const matrix::Vector<float, 7> allocation_solution = augmented_inverse * augmented_error;
+				const float correction_gain = wrench_rate_allocation_active ?
+							      _hn_wrench_rate_feedback_scale :
+							      math::constrain(model.differential_allocation_gain, 0.f, 2.f);
 				const matrix::Vector<float, 7> delta_state =
-					allocation_solution * math::constrain(model.differential_allocation_gain, 0.f, 2.f);
+					allocation_solution * correction_gain;
 				proposed_state = _differential_allocation_state + delta_state;
 
 				if (using_wrench_rate_allocation) {
@@ -744,12 +756,13 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 					 (double)(_hnuter_servo_command_angle(2) - _hnuter_servo_estimated_angle(2)),
 					 (double)_hnuter_servo_command_angle(3), (double)_hnuter_servo_estimated_angle(3),
 					 (double)(_hnuter_servo_command_angle(3) - _hnuter_servo_estimated_angle(3)));
-				PX4_INFO("HN SERVO rate a2/a1/t2/t1 %.2f %.2f %.2f %.2f | tc %.2f lead %.2f lag %.2f ff %.2f",
+				PX4_INFO("HN SERVO rate a2/a1/t2/t1 %.2f %.2f %.2f %.2f | tc %.2f lead %.2f lag %.2f ff %.2f fb %.2f",
 					 (double)_hnuter_servo_rate_command(0), (double)_hnuter_servo_rate_command(1),
 					 (double)_hnuter_servo_rate_command(2), (double)_hnuter_servo_rate_command(3),
 					 (double)_hn_servo_time_constant_s, (double)_hn_servo_lead_s,
 					 (double)_hn_servo_lag_limit_rad,
-					 (double)_hn_wrench_rate_feedforward_scale);
+					 (double)_hn_wrench_rate_feedforward_scale,
+					 (double)_hn_wrench_rate_feedback_scale);
 				PX4_INFO("HN RATE limits front %.1f tail %.1f servo %.1f",
 					 (double)actuator_rate_model.front_thrust_rate_limit_n_s,
 					 (double)actuator_rate_model.tail_thrust_rate_limit_n_s,

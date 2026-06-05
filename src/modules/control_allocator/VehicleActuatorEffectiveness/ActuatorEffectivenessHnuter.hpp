@@ -111,6 +111,7 @@ private:
 	param_t _param_hn_servo_lead{PARAM_INVALID};
 	param_t _param_hn_servo_lag_max{PARAM_INVALID};
 	param_t _param_hn_wrate_ff{PARAM_INVALID};
+	param_t _param_hn_wrate_fb{PARAM_INVALID};
 	param_t _param_hn_fthr_rate{PARAM_INVALID};
 	param_t _param_hn_tthr_rate{PARAM_INVALID};
 	param_t _param_hn_yaw_alloc_sign{PARAM_INVALID};
@@ -121,6 +122,7 @@ private:
 	float _hn_servo_lead_s{0.05f};
 	float _hn_servo_lag_limit_rad{0.20f};
 	float _hn_wrench_rate_feedforward_scale{0.05f};
+	float _hn_wrench_rate_feedback_scale{0.45f};
 	float _hn_front_thrust_rate_limit_n_s{120.f};
 	float _hn_tail_thrust_rate_limit_n_s{80.f};
 	float _hn_yaw_allocation_sign{1.f};
