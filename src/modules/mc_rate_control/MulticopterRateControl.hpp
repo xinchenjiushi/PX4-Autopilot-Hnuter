@@ -110,6 +110,8 @@ private:
 				  matrix::Vector3f *torque_derivative_body = nullptr,
 				  matrix::Vector3f *body_jerk = nullptr,
 				  matrix::Vector3f *angular_jerk = nullptr);
+	void applyHnuterYawExcitation(const vehicle_angular_velocity_s &angular_velocity, int32_t hn_ctrl_mode,
+				      const hnuter::ModelParams &model, matrix::Vector3f &tau_c);
 	void resetHnuterControllerState();
 
 	RateControl _rate_control; ///< class for rate control calculations
@@ -180,6 +182,7 @@ private:
 	hrt_abstime _hnuter_armed_time{0};
 	hrt_abstime _hnuter_lqri_debug_time{0};
 	hrt_abstime _hnuter_lqri_blend_debug_time{0};
+	hrt_abstime _hnuter_yaw_excitation_debug_time{0};
 
 	DEFINE_PARAMETERS(
 		(ParamFloat<px4::params::MC_ROLLRATE_P>) _param_mc_rollrate_p,
@@ -231,6 +234,9 @@ private:
 		(ParamFloat<px4::params::HN_LQRI_AA_LEAK>) _param_hn_lqri_aa_leak,
 		(ParamFloat<px4::params::HN_LQRI_AA_TRK>) _param_hn_lqri_aa_track,
 		(ParamFloat<px4::params::HN_YAW_TQ_LIM>) _param_hn_yaw_torque_limit,
+		(ParamInt<px4::params::HN_YAW_EXC_EN>) _param_hn_yaw_excitation_enable,
+		(ParamFloat<px4::params::HN_YAW_EXC_TQ>) _param_hn_yaw_excitation_torque,
+		(ParamFloat<px4::params::HN_YAW_EXC_PER>) _param_hn_yaw_excitation_period,
 		(ParamFloat<px4::params::HN_LQRI_F_BLEND>) _param_hn_lqri_f_blend,
 		(ParamFloat<px4::params::HN_LQRI_T_BLEND>) _param_hn_lqri_t_blend,
 		(ParamInt<px4::params::HN_LQRI_DEBUG>) _param_hn_lqri_debug

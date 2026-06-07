@@ -525,6 +525,7 @@ bool MulticopterRateControl::runHnuterControl(const vehicle_angular_velocity_s &
 	vehicle_torque_setpoint_s vehicle_torque_setpoint{};
 
 	const hnuter::ModelParams model = hnuter::modelParams();
+	applyHnuterYawExcitation(angular_velocity, hn_ctrl_mode, model, tau_c);
 
 	vehicle_thrust_setpoint.xyz[0] = f_body(0) / model.max_front_thrust;
 	vehicle_thrust_setpoint.xyz[1] = f_body(1) / model.max_front_thrust;
@@ -722,6 +723,48 @@ bool MulticopterRateControl::runHnuterPidControl(const vehicle_angular_velocity_
 	return true;
 }
 
+void MulticopterRateControl::applyHnuterYawExcitation(const vehicle_angular_velocity_s &angular_velocity,
+		int32_t hn_ctrl_mode, const hnuter::ModelParams &model, matrix::Vector3f &tau_c)
+{
+	const int32_t excitation_mode = _param_hn_yaw_excitation_enable.get();
+	const float yaw_torque_limit = math::constrain(_param_hn_yaw_torque_limit.get(), 0.05f, 10.f);
+	const float excitation_torque = math::constrain(fabsf(_param_hn_yaw_excitation_torque.get()), 0.f,
+				 yaw_torque_limit);
+
+	if (excitation_mode <= 0 || excitation_torque <= 1e-4f || _hnuter_armed_time == 0) {
+		return;
+	}
+
+	const hrt_abstime now = angular_velocity.timestamp_sample;
+	const float excitation_period_s = math::constrain(_param_hn_yaw_excitation_period.get(), 0.5f, 20.f);
+	const float time_since_armed_s = math::constrain((now - _hnuter_armed_time) * 1e-6f, 0.f, 1000.f);
+	const float phase_s = fmodf(time_since_armed_s, excitation_period_s);
+	const float phase = phase_s / excitation_period_s;
+	const float injected_torque = (phase < 0.5f ? 1.f : -1.f) * excitation_torque;
+	const float base_torque = tau_c(2);
+
+	if (excitation_mode == 2) {
+		tau_c(2) = injected_torque;
+
+	} else {
+		tau_c(2) += injected_torque;
+	}
+
+	tau_c(2) = math::constrain(tau_c(2), -yaw_torque_limit, yaw_torque_limit);
+
+	if (_param_hn_lqri_debug.get() > 0 && now - _hnuter_yaw_excitation_debug_time > 1_s) {
+		const float predicted_yaw_accel = tau_c(2) / math::max(model.inertia(2), 1e-4f);
+
+		PX4_INFO("HN YAW EXC mode %d ctrl %d | tq base/inj/final %.3f %.3f %.3f",
+			 (int)excitation_mode, (int)hn_ctrl_mode,
+			 (double)base_torque, (double)injected_torque, (double)tau_c(2));
+		PX4_INFO("HN YAW EXC rate/acc %.3f %.3f | pred acc %.2f | phase/per %.2f %.2f",
+			 (double)angular_velocity.xyz[2], (double)angular_velocity.xyz_derivative[2],
+			 (double)predicted_yaw_accel, (double)phase, (double)excitation_period_s);
+		_hnuter_yaw_excitation_debug_time = now;
+	}
+}
+
 void MulticopterRateControl::resetHnuterControllerState()
 {
 	_hnuter_integral_pos_error.setZero();
@@ -736,6 +779,7 @@ void MulticopterRateControl::resetHnuterControllerState()
 	_hnuter_lqri_initialized = false;
 	_hnuter_lqri_debug_time = 0;
 	_hnuter_lqri_blend_debug_time = 0;
+	_hnuter_yaw_excitation_debug_time = 0;
 }
 
 bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity_s &angular_velocity, float dt,

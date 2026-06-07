@@ -545,6 +545,50 @@ PARAM_DEFINE_FLOAT(HN_LQRI_AA_TRK, 8.0f);
 PARAM_DEFINE_FLOAT(HN_YAW_TQ_LIM, 0.5f);
 
 /**
+ * HNUTER yaw excitation mode
+ *
+ * Enables a square-wave yaw torque excitation for calibrating HNUTER yaw
+ * effectiveness. This is a diagnostic input and should only be used in low
+ * altitude SITL tests. Mode 1 adds the excitation to the controller yaw torque.
+ * Mode 2 replaces the controller yaw torque with the excitation.
+ *
+ * @value 0 Disabled
+ * @value 1 Additive yaw torque excitation
+ * @value 2 Override yaw torque excitation
+ * @min 0
+ * @max 2
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_INT32(HN_YAW_EXC_EN, 0);
+
+/**
+ * HNUTER yaw excitation torque
+ *
+ * Body yaw torque amplitude used by the HNUTER yaw excitation diagnostic.
+ * The command is still constrained by HN_YAW_TQ_LIM.
+ *
+ * @min 0.0
+ * @max 2.0
+ * @unit Nm
+ * @decimal 3
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_YAW_EXC_TQ, 0.0f);
+
+/**
+ * HNUTER yaw excitation period
+ *
+ * Period of the square-wave yaw torque excitation.
+ *
+ * @min 0.5
+ * @max 20.0
+ * @unit s
+ * @decimal 2
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_YAW_EXC_PER, 4.0f);
+
+/**
  * HNUTER LQRI force blend
  *
  * Blends LQRI force with the PID baseline in HN_CTRL_MODE=1. 0 keeps PID force,
