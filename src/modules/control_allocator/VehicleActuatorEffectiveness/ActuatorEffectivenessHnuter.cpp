@@ -120,7 +120,7 @@ static void constrainDifferentialAllocationStateRate(matrix::Vector<float, 7> &s
 }
 
 static matrix::Vector<float, 6> actuatorStateToWrench(const matrix::Vector<float, 7> &state,
-		const hnuter::ModelParams &model)
+		const hnuter::ModelParams &model, float yaw_effectiveness_scale = 1.f)
 {
 	const float F2 = state(0);
 	const float F1 = state(1);
@@ -142,13 +142,13 @@ static matrix::Vector<float, 6> actuatorStateToWrench(const matrix::Vector<float
 	wrench(1) = -(u3 + u6);
 	wrench(2) = u2 + u5 + F3;
 	wrench(3) = model.l1 * (u2 - u5) - model.r_z * wrench(1);
-	wrench(5) = model.l1 * (u4 - u1);
+	wrench(5) = model.l1 * (u4 - u1) * yaw_effectiveness_scale;
 	wrench(4) = F3 * (model.r_x + model.l2) + model.r_z * wrench(0) - model.r_x * wrench(2);
 	return wrench;
 }
 
 static matrix::Matrix<float, 6, 7> numericalAllocationJacobian(const matrix::Vector<float, 7> &state,
-		const hnuter::ModelParams &model, float alpha_limit, float theta_limit)
+		const hnuter::ModelParams &model, float alpha_limit, float theta_limit, float yaw_effectiveness_scale)
 {
 	matrix::Matrix<float, 6, 7> jacobian{};
 
@@ -167,8 +167,8 @@ static matrix::Matrix<float, 6, 7> numericalAllocationJacobian(const matrix::Vec
 			continue;
 		}
 
-		const matrix::Vector<float, 6> wrench_plus = actuatorStateToWrench(plus, model);
-		const matrix::Vector<float, 6> wrench_minus = actuatorStateToWrench(minus, model);
+		const matrix::Vector<float, 6> wrench_plus = actuatorStateToWrench(plus, model, yaw_effectiveness_scale);
+		const matrix::Vector<float, 6> wrench_minus = actuatorStateToWrench(minus, model, yaw_effectiveness_scale);
 		const matrix::Vector<float, 6> derivative = (wrench_plus - wrench_minus) / actual_step;
 
 		for (int row = 0; row < 6; row++) {
@@ -197,6 +197,7 @@ ActuatorEffectivenessHnuter::ActuatorEffectivenessHnuter(ModuleParams *parent)
 	_param_hn_fthr_rate = param_find("HN_FTHR_RATE");
 	_param_hn_tthr_rate = param_find("HN_TTHR_RATE");
 	_param_hn_yaw_alloc_sign = param_find("HN_YAW_ALLOC_S");
+	_param_hn_yaw_effectiveness_scale = param_find("HN_YAW_EFF_S");
 
 	updateParams();
 	setFlightPhase(FlightPhase::HOVER_FLIGHT);
@@ -307,6 +308,14 @@ void ActuatorEffectivenessHnuter::updateParams()
 
 		if (param_get(_param_hn_yaw_alloc_sign, &yaw_allocation_sign) == 0) {
 			_hn_yaw_allocation_sign = (yaw_allocation_sign < 0.f) ? -1.f : 1.f;
+		}
+	}
+
+	if (_param_hn_yaw_effectiveness_scale != PARAM_INVALID) {
+		float yaw_effectiveness_scale = 1.f;
+
+		if (param_get(_param_hn_yaw_effectiveness_scale, &yaw_effectiveness_scale) == 0) {
+			_hn_yaw_effectiveness_scale = math::constrain(yaw_effectiveness_scale, 0.05f, 2.0f);
 		}
 	}
 }
@@ -563,7 +572,7 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 		if (!_differential_allocation_initialized || differential_dt <= 0.f) {
 			_differential_allocation_state = actuator_target;
 			_differential_allocation_initialized = true;
-			current_wrench = actuatorStateToWrench(_differential_allocation_state, model);
+			current_wrench = actuatorStateToWrench(_differential_allocation_state, model, _hn_yaw_effectiveness_scale);
 			wrench_error = desired_wrench - current_wrench;
 
 		} else {
@@ -576,10 +585,11 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 				allocation_reference_state(6) = _hnuter_servo_estimated_angle(3);
 			}
 
-			current_wrench = actuatorStateToWrench(allocation_reference_state, model);
+			current_wrench = actuatorStateToWrench(allocation_reference_state, model, _hn_yaw_effectiveness_scale);
 			wrench_error = desired_wrench - current_wrench;
 			const matrix::Matrix<float, 6, 7> jacobian =
-				numericalAllocationJacobian(allocation_reference_state, model, alpha_limit, theta_limit);
+				numericalAllocationJacobian(allocation_reference_state, model, alpha_limit, theta_limit,
+							    _hn_yaw_effectiveness_scale);
 
 			matrix::Vector<float, 6> wrench_scale{};
 			wrench_scale(0) = model.max_front_thrust;
@@ -714,7 +724,8 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 				debug_output_state(6) = _hnuter_servo_estimated_angle(3);
 			}
 
-			const matrix::Vector<float, 6> output_wrench = actuatorStateToWrench(debug_output_state, model);
+			const matrix::Vector<float, 6> output_wrench =
+				actuatorStateToWrench(debug_output_state, model, _hn_yaw_effectiveness_scale);
 			const matrix::Vector<float, 6> output_error = desired_wrench - output_wrench;
 
 			PX4_INFO("HN DIFF force des/out/err x %.2f %.2f %.2f | y %.2f %.2f %.2f | z %.2f %.2f %.2f",
@@ -725,11 +736,12 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 				 (double)desired_wrench(3), (double)output_wrench(3), (double)output_error(3),
 				 (double)desired_wrench(4), (double)output_wrench(4), (double)output_error(4),
 				 (double)desired_wrench(5), (double)output_wrench(5), (double)output_error(5), (int)inverse_ok);
-			PX4_INFO("HN YAW body tau des/out/err %.3f %.3f %.3f | alloc sign %.0f",
+			PX4_INFO("HN YAW body tau des/out/err %.3f %.3f %.3f | sign %.0f eff %.2f",
 				 (double)(-_hn_yaw_allocation_sign * desired_wrench(5)),
 				 (double)(-_hn_yaw_allocation_sign * output_wrench(5)),
 				 (double)(-_hn_yaw_allocation_sign * output_error(5)),
-				 (double)_hn_yaw_allocation_sign);
+				 (double)_hn_yaw_allocation_sign,
+				 (double)_hn_yaw_effectiveness_scale);
 			PX4_INFO("HN DIFF state F2/F1/F3 %.2f %.2f %.2f | a2/a1 %.2f %.2f | t2/t1 %.2f %.2f",
 				 (double)_differential_allocation_state(0), (double)_differential_allocation_state(1),
 				 (double)_differential_allocation_state(2), (double)_differential_allocation_state(3),

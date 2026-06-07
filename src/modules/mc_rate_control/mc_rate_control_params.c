@@ -756,3 +756,17 @@ PARAM_DEFINE_FLOAT(HN_TTHR_RATE, 80.0f);
  * @group Multicopter Rate Control
  */
 PARAM_DEFINE_FLOAT(HN_YAW_ALLOC_S, 1.0f);
+
+/**
+ * HNUTER yaw effectiveness scale
+ *
+ * Scales the yaw row of the HNUTER differential-allocation wrench model.
+ * Values below 1 make the allocator treat the yaw channel as weaker, which
+ * commands more actuator difference for the same requested yaw torque.
+ *
+ * @min 0.05
+ * @max 2.0
+ * @decimal 2
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_YAW_EFF_S, 1.0f);
