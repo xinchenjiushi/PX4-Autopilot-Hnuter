@@ -142,7 +142,10 @@ private:
 
 	hrt_abstime _last_differential_update{0};
 	hrt_abstime _differential_debug_time{0};
+	hrt_abstime _prev_desired_wrench_time{0};
 	matrix::Vector<float, 7> _differential_allocation_state{};
+	matrix::Vector<float, 6> _prev_desired_wrench{};
+	matrix::Vector<float, 6> _desired_wrench_rate_estimate{};
 	bool _differential_allocation_initialized{false};
 	bool _differential_allocation_inverse_warned{false};
 };

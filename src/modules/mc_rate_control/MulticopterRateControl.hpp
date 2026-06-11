@@ -173,13 +173,17 @@ private:
 	matrix::Vector3f _hnuter_lqri_ang_acc_des{};
 	matrix::Vector3f _hnuter_lqri_accel_world_filt{};
 	matrix::Vector3f _hnuter_lqri_ang_accel_filt{};
+	matrix::Vector3f _hnuter_mode3_prev_force_body{};
+	matrix::Vector3f _hnuter_mode3_prev_tau{};
 	matrix::Vector2f _hnuter_xy_lock_position{};
 	bool _hnuter_xy_lock_initialized{false};
 	bool _hnuter_lqri_initialized{false};
+	bool _hnuter_mode3_wrench_rate_initialized{false};
 	bool _hnuter_prev_armed{false};
 	bool _hnuter_prev_landed{true};
 	bool _hnuter_lqri_fallback_warned{false};
 	hrt_abstime _hnuter_armed_time{0};
+	hrt_abstime _hnuter_mode3_prev_wrench_time{0};
 	hrt_abstime _hnuter_lqri_debug_time{0};
 	hrt_abstime _hnuter_lqri_blend_debug_time{0};
 	hrt_abstime _hnuter_yaw_excitation_debug_time{0};

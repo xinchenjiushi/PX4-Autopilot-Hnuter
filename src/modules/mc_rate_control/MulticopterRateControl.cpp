@@ -526,6 +526,34 @@ bool MulticopterRateControl::runHnuterControl(const vehicle_angular_velocity_s &
 
 	const hnuter::ModelParams model = hnuter::modelParams();
 	applyHnuterYawExcitation(angular_velocity, hn_ctrl_mode, model, tau_c);
+	const hrt_abstime publish_time = hrt_absolute_time();
+
+	if (publish_wrench_rate) {
+		float wrench_rate_dt = 0.f;
+
+		if (_hnuter_mode3_wrench_rate_initialized && _hnuter_mode3_prev_wrench_time != 0
+		    && publish_time > _hnuter_mode3_prev_wrench_time) {
+			wrench_rate_dt = math::constrain((publish_time - _hnuter_mode3_prev_wrench_time) * 1e-6f, 0.f, 0.2f);
+		}
+
+		if (wrench_rate_dt > 1e-4f) {
+			force_derivative_body = (f_body - _hnuter_mode3_prev_force_body) / wrench_rate_dt;
+			torque_derivative_body = (tau_c - _hnuter_mode3_prev_tau) / wrench_rate_dt;
+
+		} else {
+			force_derivative_body.setZero();
+			torque_derivative_body.setZero();
+		}
+
+		_hnuter_mode3_prev_force_body = f_body;
+		_hnuter_mode3_prev_tau = tau_c;
+		_hnuter_mode3_prev_wrench_time = publish_time;
+		_hnuter_mode3_wrench_rate_initialized = true;
+
+	} else {
+		_hnuter_mode3_wrench_rate_initialized = false;
+		_hnuter_mode3_prev_wrench_time = 0;
+	}
 
 	vehicle_thrust_setpoint.xyz[0] = f_body(0) / model.max_front_thrust;
 	vehicle_thrust_setpoint.xyz[1] = f_body(1) / model.max_front_thrust;
@@ -535,7 +563,7 @@ bool MulticopterRateControl::runHnuterControl(const vehicle_angular_velocity_s &
 	vehicle_torque_setpoint.xyz[2] = tau_c(2) / (model.max_front_thrust * model.l1);
 
 	vehicle_thrust_setpoint.timestamp_sample = angular_velocity.timestamp_sample;
-	vehicle_thrust_setpoint.timestamp = hrt_absolute_time();
+	vehicle_thrust_setpoint.timestamp = publish_time;
 	_vehicle_thrust_setpoint_pub.publish(vehicle_thrust_setpoint);
 
 	vehicle_torque_setpoint.timestamp_sample = angular_velocity.timestamp_sample;
@@ -775,8 +803,12 @@ void MulticopterRateControl::resetHnuterControllerState()
 	_hnuter_lqri_ang_acc_des.setZero();
 	_hnuter_lqri_accel_world_filt.setZero();
 	_hnuter_lqri_ang_accel_filt.setZero();
+	_hnuter_mode3_prev_force_body.setZero();
+	_hnuter_mode3_prev_tau.setZero();
 	_hnuter_xy_lock_initialized = false;
 	_hnuter_lqri_initialized = false;
+	_hnuter_mode3_wrench_rate_initialized = false;
+	_hnuter_mode3_prev_wrench_time = 0;
 	_hnuter_lqri_debug_time = 0;
 	_hnuter_lqri_blend_debug_time = 0;
 	_hnuter_yaw_excitation_debug_time = 0;
