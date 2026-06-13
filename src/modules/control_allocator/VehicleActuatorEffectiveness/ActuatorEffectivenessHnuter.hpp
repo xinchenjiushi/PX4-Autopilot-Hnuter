@@ -114,6 +114,11 @@ private:
 	param_t _param_hn_wrate_fb{PARAM_INVALID};
 	param_t _param_hn_fthr_rate{PARAM_INVALID};
 	param_t _param_hn_tthr_rate{PARAM_INVALID};
+	param_t _param_hn_da_ff{PARAM_INVALID};
+	param_t _param_hn_da_werr_fb{PARAM_INVALID};
+	param_t _param_hn_da_tilt_w{PARAM_INVALID};
+	param_t _param_hn_da_unw_f{PARAM_INVALID};
+	param_t _param_hn_da_unw_a{PARAM_INVALID};
 	param_t _param_hn_yaw_alloc_sign{PARAM_INVALID};
 	param_t _param_hn_yaw_effectiveness_scale{PARAM_INVALID};
 	int32_t _hn_ctrl_mode{0};
@@ -126,6 +131,11 @@ private:
 	float _hn_wrench_rate_feedback_scale{0.45f};
 	float _hn_front_thrust_rate_limit_n_s{120.f};
 	float _hn_tail_thrust_rate_limit_n_s{80.f};
+	float _hn_diff_rate_feedforward_scale{1.0f};
+	float _hn_diff_wrench_error_feedback_s{1.0f};
+	float _hn_diff_tilt_rate_weight{1.0f};
+	float _hn_diff_unwind_thrust_rate_n_s{20.0f};
+	float _hn_diff_unwind_tilt_rate_rad_s{0.5f};
 	float _hn_yaw_allocation_sign{1.f};
 	float _hn_yaw_effectiveness_scale{1.f};
 	float _sim_min_velocity{10.f};

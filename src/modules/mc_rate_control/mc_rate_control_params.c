@@ -315,14 +315,18 @@ PARAM_DEFINE_FLOAT(MC_YAW_TQ_CUTOFF, 2.f);
  * allocation uses the LQRI force/torque controller with actuator-state
  * integration in the HNUTER allocator. Wrench-rate allocation consumes the
  * jerk-derived force/torque derivatives and uses a tilt-servo lag estimate to
- * integrate actuator rates ahead of the physical servo response.
+ * integrate actuator rates ahead of the physical servo response. Pure
+ * differential allocation uses the same jerk-derived wrench-rate interface,
+ * but computes actuator rates directly from the local allocation Jacobian and
+ * the tilt-servo first-order model.
  *
  * @value 0 PID force/torque controller
  * @value 1 LQRI force/torque controller
  * @value 2 LQRI differential allocation (experimental)
  * @value 3 LQRI servo-delay-aware wrench-rate allocation (experimental)
+ * @value 4 LQRI pure differential allocation (experimental)
  * @min 0
- * @max 3
+ * @max 4
  * @group Multicopter Rate Control
  */
 PARAM_DEFINE_INT32(HN_CTRL_MODE, 0);
@@ -741,6 +745,79 @@ PARAM_DEFINE_FLOAT(HN_FTHR_RATE, 120.0f);
  * @group Multicopter Rate Control
  */
 PARAM_DEFINE_FLOAT(HN_TTHR_RATE, 80.0f);
+
+/**
+ * HNUTER pure differential wrench-rate scale
+ *
+ * Scales the LQRI-derived wrench-rate input used by HN_CTRL_MODE=4 before it
+ * is mapped into actuator rates. The default follows the paper's differential
+ * allocation path and uses the full wrench-rate command.
+ *
+ * @min 0.0
+ * @max 1.5
+ * @decimal 2
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_DA_FF, 1.0f);
+
+/**
+ * HNUTER pure differential wrench error feedback
+ *
+ * Converts residual wrench error into an additional wrench-rate request in
+ * HN_CTRL_MODE=4. This corrects integration and model drift while keeping the
+ * actuator command path differential rather than returning to a static
+ * allocator.
+ *
+ * @min 0.0
+ * @max 5.0
+ * @unit 1/s
+ * @decimal 2
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_DA_WERR_FB, 1.0f);
+
+/**
+ * HNUTER pure differential tilt-rate weight
+ *
+ * Relative weight applied to tilt-rate motion in the HN_CTRL_MODE=4 weighted
+ * pseudoinverse. Larger values make the null-space solution prefer thrust-rate
+ * changes over tilt-rate changes.
+ *
+ * @min 0.05
+ * @max 20.0
+ * @decimal 2
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_DA_TILT_W, 1.0f);
+
+/**
+ * HNUTER pure differential thrust unwind rate
+ *
+ * Null-space thrust-rate preference used by HN_CTRL_MODE=4 to drift toward the
+ * efficient static allocation without making static allocation the primary
+ * tracking path.
+ *
+ * @min 0.0
+ * @max 500.0
+ * @decimal 1
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_DA_UNW_F, 20.0f);
+
+/**
+ * HNUTER pure differential tilt unwind rate
+ *
+ * Null-space tilt-rate preference used by HN_CTRL_MODE=4 to drift toward the
+ * efficient static tilt configuration without overriding the wrench-rate
+ * constraint.
+ *
+ * @min 0.0
+ * @max 10.0
+ * @unit rad/s
+ * @decimal 2
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_DA_UNW_A, 0.5f);
 
 /**
  * HNUTER yaw allocation sign

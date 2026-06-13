@@ -491,16 +491,16 @@ bool MulticopterRateControl::runHnuterControl(const vehicle_angular_velocity_s &
 		control_ok = runHnuterPidControl(angular_velocity, dt, rates, odom, att, traj_sp, att_sp, have_att_sp,
 						 f_body, tau_c);
 
-	} else if (hn_ctrl_mode == 3 && have_accel) {
+	} else if ((hn_ctrl_mode == 3 || hn_ctrl_mode == 4) && have_accel) {
 		_hnuter_lqri_fallback_warned = false;
 		control_ok = runHnuterLqriControl(angular_velocity, dt, rates, odom, att, traj_sp, att_sp, accel, have_att_sp,
 						  1.f, f_body, tau_c, &force_derivative_body, &torque_derivative_body,
 						  &body_jerk, &angular_jerk);
 		publish_wrench_rate = control_ok;
 
-	} else if (hn_ctrl_mode == 3) {
+	} else if (hn_ctrl_mode == 3 || hn_ctrl_mode == 4) {
 		if (!_hnuter_lqri_fallback_warned) {
-			PX4_WARN("HN_CTRL_MODE 3 needs vehicle_acceleration, falling back to PID");
+			PX4_WARN("HN_CTRL_MODE %d needs vehicle_acceleration, falling back to PID", (int)hn_ctrl_mode);
 			_hnuter_lqri_fallback_warned = true;
 		}
 
