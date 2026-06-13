@@ -777,6 +777,38 @@ PARAM_DEFINE_FLOAT(HN_DA_FF, 1.0f);
 PARAM_DEFINE_FLOAT(HN_DA_WERR_FB, 1.0f);
 
 /**
+ * HNUTER pure differential wrench-rate filter time
+ *
+ * First-order filter time constant applied to the LQRI jerk-derived wrench-rate
+ * before HN_CTRL_MODE=4 solves actuator rates. This removes numerical and
+ * sensor jitter above the useful actuator bandwidth without returning to static
+ * allocation.
+ *
+ * @min 0.0
+ * @max 0.20
+ * @unit s
+ * @decimal 3
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_DA_WR_TC, 0.04f);
+
+/**
+ * HNUTER pure differential actuator-rate filter time
+ *
+ * First-order filter time constant applied to the HN_CTRL_MODE=4 pseudoinverse
+ * actuator-rate command. This damps small high-frequency null-space swaps
+ * between equivalent tilt solutions while preserving the differential actuator
+ * integration path.
+ *
+ * @min 0.0
+ * @max 0.20
+ * @unit s
+ * @decimal 3
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_DA_AR_TC, 0.03f);
+
+/**
  * HNUTER pure differential tilt-rate weight
  *
  * Relative weight applied to tilt-rate motion in the HN_CTRL_MODE=4 weighted

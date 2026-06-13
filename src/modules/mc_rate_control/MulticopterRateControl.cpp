@@ -529,22 +529,6 @@ bool MulticopterRateControl::runHnuterControl(const vehicle_angular_velocity_s &
 	const hrt_abstime publish_time = hrt_absolute_time();
 
 	if (publish_wrench_rate) {
-		float wrench_rate_dt = 0.f;
-
-		if (_hnuter_mode3_wrench_rate_initialized && _hnuter_mode3_prev_wrench_time != 0
-		    && publish_time > _hnuter_mode3_prev_wrench_time) {
-			wrench_rate_dt = math::constrain((publish_time - _hnuter_mode3_prev_wrench_time) * 1e-6f, 0.f, 0.2f);
-		}
-
-		if (wrench_rate_dt > 1e-4f) {
-			force_derivative_body = (f_body - _hnuter_mode3_prev_force_body) / wrench_rate_dt;
-			torque_derivative_body = (tau_c - _hnuter_mode3_prev_tau) / wrench_rate_dt;
-
-		} else {
-			force_derivative_body.setZero();
-			torque_derivative_body.setZero();
-		}
-
 		_hnuter_mode3_prev_force_body = f_body;
 		_hnuter_mode3_prev_tau = tau_c;
 		_hnuter_mode3_prev_wrench_time = publish_time;

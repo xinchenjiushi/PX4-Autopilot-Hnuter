@@ -116,6 +116,8 @@ private:
 	param_t _param_hn_tthr_rate{PARAM_INVALID};
 	param_t _param_hn_da_ff{PARAM_INVALID};
 	param_t _param_hn_da_werr_fb{PARAM_INVALID};
+	param_t _param_hn_da_wr_tc{PARAM_INVALID};
+	param_t _param_hn_da_ar_tc{PARAM_INVALID};
 	param_t _param_hn_da_tilt_w{PARAM_INVALID};
 	param_t _param_hn_da_unw_f{PARAM_INVALID};
 	param_t _param_hn_da_unw_a{PARAM_INVALID};
@@ -133,6 +135,8 @@ private:
 	float _hn_tail_thrust_rate_limit_n_s{80.f};
 	float _hn_diff_rate_feedforward_scale{1.0f};
 	float _hn_diff_wrench_error_feedback_s{1.0f};
+	float _hn_diff_wrench_rate_time_constant_s{0.04f};
+	float _hn_diff_actuator_rate_time_constant_s{0.03f};
 	float _hn_diff_tilt_rate_weight{1.0f};
 	float _hn_diff_unwind_thrust_rate_n_s{20.0f};
 	float _hn_diff_unwind_tilt_rate_rad_s{0.5f};
@@ -156,6 +160,10 @@ private:
 	matrix::Vector<float, 7> _differential_allocation_state{};
 	matrix::Vector<float, 6> _prev_desired_wrench{};
 	matrix::Vector<float, 6> _desired_wrench_rate_estimate{};
+	matrix::Vector<float, 6> _hn_diff_wrench_rate_filt{};
+	matrix::Vector<float, 7> _hn_diff_state_rate_filt{};
 	bool _differential_allocation_initialized{false};
+	bool _hn_diff_wrench_rate_filter_initialized{false};
+	bool _hn_diff_state_rate_filter_initialized{false};
 	bool _differential_allocation_inverse_warned{false};
 };

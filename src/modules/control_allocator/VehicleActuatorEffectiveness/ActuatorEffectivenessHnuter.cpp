@@ -207,6 +207,8 @@ ActuatorEffectivenessHnuter::ActuatorEffectivenessHnuter(ModuleParams *parent)
 	_param_hn_tthr_rate = param_find("HN_TTHR_RATE");
 	_param_hn_da_ff = param_find("HN_DA_FF");
 	_param_hn_da_werr_fb = param_find("HN_DA_WERR_FB");
+	_param_hn_da_wr_tc = param_find("HN_DA_WR_TC");
+	_param_hn_da_ar_tc = param_find("HN_DA_AR_TC");
 	_param_hn_da_tilt_w = param_find("HN_DA_TILT_W");
 	_param_hn_da_unw_f = param_find("HN_DA_UNW_F");
 	_param_hn_da_unw_a = param_find("HN_DA_UNW_A");
@@ -330,6 +332,22 @@ void ActuatorEffectivenessHnuter::updateParams()
 
 		if (param_get(_param_hn_da_werr_fb, &diff_wrench_error_feedback) == 0) {
 			_hn_diff_wrench_error_feedback_s = math::constrain(diff_wrench_error_feedback, 0.0f, 5.0f);
+		}
+	}
+
+	if (_param_hn_da_wr_tc != PARAM_INVALID) {
+		float diff_wrench_rate_tc = 0.f;
+
+		if (param_get(_param_hn_da_wr_tc, &diff_wrench_rate_tc) == 0) {
+			_hn_diff_wrench_rate_time_constant_s = math::constrain(diff_wrench_rate_tc, 0.0f, 0.20f);
+		}
+	}
+
+	if (_param_hn_da_ar_tc != PARAM_INVALID) {
+		float diff_actuator_rate_tc = 0.f;
+
+		if (param_get(_param_hn_da_ar_tc, &diff_actuator_rate_tc) == 0) {
+			_hn_diff_actuator_rate_time_constant_s = math::constrain(diff_actuator_rate_tc, 0.0f, 0.20f);
 		}
 	}
 
@@ -465,7 +483,11 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 		_differential_allocation_state.setZero();
 		_prev_desired_wrench.setZero();
 		_desired_wrench_rate_estimate.setZero();
+		_hn_diff_wrench_rate_filt.setZero();
+		_hn_diff_state_rate_filt.setZero();
 		_differential_allocation_initialized = false;
+		_hn_diff_wrench_rate_filter_initialized = false;
+		_hn_diff_state_rate_filter_initialized = false;
 		_differential_allocation_inverse_warned = false;
 		_armed_time = 0;
 		_prev_armed = false;
@@ -576,6 +598,10 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 		_hnuter_servo_estimated_angle.setZero();
 		_hnuter_servo_rate_command.setZero();
 		_hnuter_servo_delay_initialized = false;
+		_hn_diff_wrench_rate_filt.setZero();
+		_hn_diff_state_rate_filt.setZero();
+		_hn_diff_wrench_rate_filter_initialized = false;
+		_hn_diff_state_rate_filter_initialized = false;
 	}
 
 	_hnuter_wrench_rate_mode_prev = wrench_rate_allocation_active;
@@ -623,6 +649,10 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 				_hnuter_servo_command_angle(3) = actuator_target(6);
 				_hnuter_servo_estimated_angle = _hnuter_servo_command_angle;
 				_hnuter_servo_rate_command.setZero();
+				_hn_diff_wrench_rate_filt.setZero();
+				_hn_diff_state_rate_filt.setZero();
+				_hn_diff_wrench_rate_filter_initialized = false;
+				_hn_diff_state_rate_filter_initialized = false;
 				_hnuter_servo_delay_initialized = true;
 
 			} else {
@@ -722,6 +752,24 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 								-max_wrench_rate, max_wrench_rate);
 				}
 
+				if (_hn_diff_wrench_rate_time_constant_s > 1e-4f && differential_dt > 1e-4f) {
+					const float filter_alpha = differential_dt / (_hn_diff_wrench_rate_time_constant_s + differential_dt);
+
+					if (!_hn_diff_wrench_rate_filter_initialized) {
+						_hn_diff_wrench_rate_filt = commanded_wrench_rate;
+						_hn_diff_wrench_rate_filter_initialized = true;
+
+					} else {
+						_hn_diff_wrench_rate_filt += (commanded_wrench_rate - _hn_diff_wrench_rate_filt) * filter_alpha;
+					}
+
+					commanded_wrench_rate = _hn_diff_wrench_rate_filt;
+
+				} else {
+					_hn_diff_wrench_rate_filt = commanded_wrench_rate;
+					_hn_diff_wrench_rate_filter_initialized = true;
+				}
+
 				matrix::Vector<float, 7> state_rate_star{};
 				state_rate_star(0) = signedUnwindRate(actuator_target(0), _differential_allocation_state(0),
 						       _hn_diff_unwind_thrust_rate_n_s);
@@ -774,6 +822,27 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 
 					constrainDifferentialAllocationStateRate(allocated_state_rate, actuator_rate_model);
 
+					if (_hn_diff_actuator_rate_time_constant_s > 1e-4f && differential_dt > 1e-4f) {
+						const float filter_alpha =
+							differential_dt / (_hn_diff_actuator_rate_time_constant_s + differential_dt);
+
+						if (!_hn_diff_state_rate_filter_initialized) {
+							_hn_diff_state_rate_filt = allocated_state_rate;
+							_hn_diff_state_rate_filter_initialized = true;
+
+						} else {
+							_hn_diff_state_rate_filt +=
+								(allocated_state_rate - _hn_diff_state_rate_filt) * filter_alpha;
+						}
+
+						allocated_state_rate = _hn_diff_state_rate_filt;
+						constrainDifferentialAllocationStateRate(allocated_state_rate, actuator_rate_model);
+
+					} else {
+						_hn_diff_state_rate_filt = allocated_state_rate;
+						_hn_diff_state_rate_filter_initialized = true;
+					}
+
 					for (int i = 0; i < 3; i++) {
 						proposed_state(i) += allocated_state_rate(i) * differential_dt;
 					}
@@ -791,9 +860,12 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 
 				} else {
 					_hnuter_servo_rate_command.setZero();
+					_hn_diff_state_rate_filter_initialized = false;
 				}
 
 			} else {
+				_hn_diff_wrench_rate_filter_initialized = false;
+				_hn_diff_state_rate_filter_initialized = false;
 				matrix::Matrix<float, 7, 13> augmented_inverse{};
 				inverse_ok = geninv(augmented, augmented_inverse);
 
@@ -837,11 +909,11 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 			if (!inverse_ok && !_differential_allocation_inverse_warned) {
 				PX4_WARN("HNUTER differential allocation inverse failed, holding integrated state");
 				_differential_allocation_inverse_warned = true;
-
 			}
 
 			if (!inverse_ok) {
 				_hnuter_servo_rate_command.setZero();
+				_hn_diff_state_rate_filter_initialized = false;
 			}
 
 			constrainDifferentialAllocationState(proposed_state, model, alpha_limit, theta_limit);
@@ -948,9 +1020,11 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 					 (double)_hn_servo_lag_limit_rad,
 					 (double)_hn_wrench_rate_feedforward_scale,
 					 (double)_hn_wrench_rate_feedback_scale);
-				PX4_INFO("HN MODE4 params ff %.2f werr %.2f tilt_w %.2f unw_f %.1f unw_a %.2f",
+				PX4_INFO("HN MODE4 params ff %.2f werr %.2f wr_tc %.2f ar_tc %.2f tilt_w %.2f unw_f %.1f unw_a %.2f",
 					 (double)_hn_diff_rate_feedforward_scale,
 					 (double)_hn_diff_wrench_error_feedback_s,
+					 (double)_hn_diff_wrench_rate_time_constant_s,
+					 (double)_hn_diff_actuator_rate_time_constant_s,
 					 (double)_hn_diff_tilt_rate_weight,
 					 (double)_hn_diff_unwind_thrust_rate_n_s,
 					 (double)_hn_diff_unwind_tilt_rate_rad_s);
