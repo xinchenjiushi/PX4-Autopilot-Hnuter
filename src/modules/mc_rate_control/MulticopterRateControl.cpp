@@ -933,7 +933,9 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 		_hnuter_lqri_ang_acc_des = angular_accel;
 	}
 
-	const matrix::Vector3f angular_accel_error = _hnuter_lqri_ang_acc_des - angular_accel;
+	// The LQRI state uses measured angular acceleration relative to the trajectory reference.
+	// PX4 has no angular-acceleration trajectory field, so the hover/reference value is zero.
+	const matrix::Vector3f angular_accel_error = angular_accel;
 
 	const float xy_scale = math::constrain(_param_hn_lqri_xy_scl.get(), 0.f, 2.f);
 	const float z_scale = math::constrain(_param_hn_lqri_z_scl.get(), 0.f, 2.f);
@@ -1105,7 +1107,7 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 		}
 
 		if (angular_jerk != nullptr) {
-			*angular_jerk = angular_jerk_des;
+			*angular_jerk = effective_angular_jerk_des;
 		}
 	}
 
@@ -1133,6 +1135,8 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 			 (double)e_R(0), (double)e_R(1), (double)e_R(2),
 			 (double)omega_error(0), (double)omega_error(1), (double)omega_error(2),
 			 (double)angular_jerk_des(0), (double)angular_jerk_des(1), (double)angular_jerk_des(2));
+		PX4_INFO("HN LQRI angular acc state meas-ref %.2f %.2f %.2f",
+			 (double)angular_accel_error(0), (double)angular_accel_error(1), (double)angular_accel_error(2));
 		PX4_INFO("HN LQRI ang acc %.2f %.2f %.2f | target %.2f %.2f %.2f | trk %.1f rec %d",
 			 (double)_hnuter_lqri_ang_acc_des(0), (double)_hnuter_lqri_ang_acc_des(1), (double)_hnuter_lqri_ang_acc_des(2),
 			 (double)angular_acc_target(0), (double)angular_acc_target(1), (double)angular_acc_target(2),
