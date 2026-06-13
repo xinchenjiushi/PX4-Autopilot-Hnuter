@@ -1003,6 +1003,8 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 	constrainVector3f(angular_acc_target,
 			  Vector3f{angular_acc_rp_limit, angular_acc_rp_limit, angular_acc_y_limit});
 
+	const matrix::Vector3f previous_acc_des = _hnuter_lqri_acc_des;
+	const matrix::Vector3f previous_angular_acc_des = _hnuter_lqri_ang_acc_des;
 	matrix::Vector3f acc_offset = _hnuter_lqri_acc_des - acc_ff;
 	acc_offset *= math::constrain(1.f - acc_leak * dt, 0.f, 1.f);
 	_hnuter_lqri_acc_des = acc_ff + acc_offset + jerk_des * dt;
@@ -1024,6 +1026,14 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 
 	constrainVector3f(_hnuter_lqri_ang_acc_des,
 			  Vector3f{angular_acc_rp_limit, angular_acc_rp_limit, angular_acc_y_limit});
+
+	matrix::Vector3f effective_jerk_des = jerk_des;
+	matrix::Vector3f effective_angular_jerk_des = angular_jerk_des;
+
+	if (dt > 1e-4f) {
+		effective_jerk_des = (_hnuter_lqri_acc_des - previous_acc_des) / dt;
+		effective_angular_jerk_des = (_hnuter_lqri_ang_acc_des - previous_angular_acc_des) / dt;
+	}
 
 	const matrix::Vector3f f_world = model.mass * (_hnuter_lqri_acc_des - gravity_vec);
 	f_body = R.transpose() * f_world;
@@ -1064,10 +1074,11 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 	constrainVector3f(tau_c, torque_limits);
 
 	if (force_derivative_body != nullptr || torque_derivative_body != nullptr || body_jerk != nullptr || angular_jerk != nullptr) {
-		matrix::Vector3f body_jerk_cmd = R.transpose() * jerk_des;
-		matrix::Vector3f force_derivative_cmd = R.transpose() * (model.mass * jerk_des) - rates.cross(f_body);
+		matrix::Vector3f body_jerk_cmd = R.transpose() * effective_jerk_des;
+		matrix::Vector3f force_derivative_cmd = R.transpose() * (model.mass * effective_jerk_des) - rates.cross(f_body);
 		matrix::Vector3f torque_derivative_cmd =
-			Vector3f{inertia(0) * angular_jerk_des(0), inertia(1) * angular_jerk_des(1), inertia(2) * angular_jerk_des(2)}
+			Vector3f{inertia(0) * effective_angular_jerk_des(0), inertia(1) * effective_angular_jerk_des(1),
+			inertia(2) * effective_angular_jerk_des(2)}
 			+ _hnuter_lqri_ang_acc_des.cross(angular_momentum)
 			+ rates.cross(angular_acc_momentum);
 
@@ -1111,6 +1122,10 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 			 (double)jerk_des(0), (double)jerk_des(1), (double)jerk_des(2),
 			 (double)_hnuter_lqri_acc_des(0), (double)_hnuter_lqri_acc_des(1), (double)_hnuter_lqri_acc_des(2),
 			 (double)acc_ff(0), (double)acc_ff(1), (double)acc_ff(2));
+		PX4_INFO("HN LQRI effective jerk %.2f %.2f %.2f | angular %.2f %.2f %.2f",
+			 (double)effective_jerk_des(0), (double)effective_jerk_des(1), (double)effective_jerk_des(2),
+			 (double)effective_angular_jerk_des(0), (double)effective_angular_jerk_des(1),
+			 (double)effective_angular_jerk_des(2));
 		PX4_INFO("HN LQRI force %.2f %.2f %.2f | acc lim xy/z %.1f %.1f | leak %.2f",
 			 (double)f_body(0), (double)f_body(1), (double)f_body(2),
 			 (double)acc_xy_limit, (double)acc_z_limit, (double)acc_leak);
