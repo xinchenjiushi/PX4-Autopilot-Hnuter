@@ -110,6 +110,7 @@ private:
 	param_t _param_hn_ctrl_mode{PARAM_INVALID};
 	param_t _param_hn_lqri_debug{PARAM_INVALID};
 	param_t _param_hn_servo_tc{PARAM_INVALID};
+	param_t _param_hn_servo_fb_tc{PARAM_INVALID};
 	param_t _param_hn_servo_rate{PARAM_INVALID};
 	param_t _param_hn_servo_lead{PARAM_INVALID};
 	param_t _param_hn_servo_lag_max{PARAM_INVALID};
@@ -129,7 +130,8 @@ private:
 	int32_t _hn_ctrl_mode{0};
 	int32_t _hn_lqri_debug{0};
 	float _hn_servo_time_constant_s{0.12f};
-	float _hn_servo_rate_limit_rad_s{6.0f};
+	float _hn_servo_feedback_time_constant_s{0.08f};
+	float _hn_servo_rate_limit_rad_s{2.7f};
 	float _hn_servo_lead_s{0.05f};
 	float _hn_servo_lag_limit_rad{0.20f};
 	float _hn_wrench_rate_feedforward_scale{0.05f};
@@ -154,6 +156,7 @@ private:
 	matrix::Vector<float, 4> _hnuter_servo_command_angle{};
 	matrix::Vector<float, 4> _hnuter_servo_estimated_angle{};
 	matrix::Vector<float, 4> _hnuter_servo_rate_command{};
+	hrt_abstime _last_hnuter_servo_feedback_sample{0};
 	bool _hnuter_servo_delay_initialized{false};
 	bool _hnuter_wrench_rate_mode_prev{false};
 

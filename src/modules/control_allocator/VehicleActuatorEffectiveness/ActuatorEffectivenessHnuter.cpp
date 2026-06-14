@@ -198,6 +198,7 @@ ActuatorEffectivenessHnuter::ActuatorEffectivenessHnuter(ModuleParams *parent)
 	_param_hn_ctrl_mode = param_find("HN_CTRL_MODE");
 	_param_hn_lqri_debug = param_find("HN_LQRI_DEBUG");
 	_param_hn_servo_tc = param_find("HN_SERVO_TC");
+	_param_hn_servo_fb_tc = param_find("HN_SERVO_FB_TC");
 	_param_hn_servo_rate = param_find("HN_SERVO_RATE");
 	_param_hn_servo_lead = param_find("HN_SERVO_LEAD");
 	_param_hn_servo_lag_max = param_find("HN_SERVO_LAG_MAX");
@@ -260,6 +261,14 @@ void ActuatorEffectivenessHnuter::updateParams()
 
 		if (param_get(_param_hn_servo_tc, &servo_tc) == 0) {
 			_hn_servo_time_constant_s = math::constrain(servo_tc, 0.01f, 0.50f);
+		}
+	}
+
+	if (_param_hn_servo_fb_tc != PARAM_INVALID) {
+		float servo_feedback_tc = 0.f;
+
+		if (param_get(_param_hn_servo_fb_tc, &servo_feedback_tc) == 0) {
+			_hn_servo_feedback_time_constant_s = math::constrain(servo_feedback_tc, 0.01f, 0.50f);
 		}
 	}
 
@@ -475,6 +484,7 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 		_hnuter_servo_command_angle.setZero();
 		_hnuter_servo_estimated_angle.setZero();
 		_hnuter_servo_rate_command.setZero();
+		_last_hnuter_servo_feedback_sample = 0;
 		_hnuter_servo_delay_initialized = false;
 		_hnuter_wrench_rate_mode_prev = false;
 		_last_differential_update = 0;
@@ -609,6 +619,7 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 		_hnuter_servo_command_angle.setZero();
 		_hnuter_servo_estimated_angle.setZero();
 		_hnuter_servo_rate_command.setZero();
+		_last_hnuter_servo_feedback_sample = 0;
 		_hnuter_servo_delay_initialized = false;
 		_hn_diff_wrench_rate_filt.setZero();
 		_hn_diff_state_rate_filt.setZero();
@@ -660,7 +671,16 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 				_hnuter_servo_command_angle(2) = actuator_target(5);
 				_hnuter_servo_command_angle(3) = actuator_target(6);
 
-				_hnuter_servo_estimated_angle = _hnuter_servo_command_angle;
+				if (servo_feedback_fresh) {
+					for (int i = 0; i < 4; i++) {
+						_hnuter_servo_estimated_angle(i) = _hnuter_servo_feedback.position[i];
+					}
+
+					_last_hnuter_servo_feedback_sample = _hnuter_servo_feedback.timestamp_sample;
+
+				} else {
+					_hnuter_servo_estimated_angle = _hnuter_servo_command_angle;
+				}
 				_hnuter_servo_rate_command.setZero();
 				_hn_diff_wrench_rate_filt.setZero();
 				_hn_diff_state_rate_filt.setZero();
@@ -678,6 +698,28 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 									       first_order_estimate,
 									       _hn_servo_rate_limit_rad_s,
 									       differential_dt);
+				}
+
+				const hrt_abstime feedback_sample = _hnuter_servo_feedback.timestamp_sample;
+
+				if (servo_feedback_fresh && feedback_sample != 0
+				    && feedback_sample != _last_hnuter_servo_feedback_sample) {
+					float feedback_dt = differential_dt;
+
+					if (_last_hnuter_servo_feedback_sample != 0
+					    && feedback_sample > _last_hnuter_servo_feedback_sample) {
+						feedback_dt = math::constrain((feedback_sample - _last_hnuter_servo_feedback_sample) * 1e-6f,
+									      1e-4f, 0.1f);
+					}
+
+					const float feedback_alpha = 1.f - expf(-feedback_dt / _hn_servo_feedback_time_constant_s);
+
+					for (int i = 0; i < 4; i++) {
+						_hnuter_servo_estimated_angle(i) +=
+							(_hnuter_servo_feedback.position[i] - _hnuter_servo_estimated_angle(i)) * feedback_alpha;
+					}
+
+					_last_hnuter_servo_feedback_sample = feedback_sample;
 				}
 			}
 		}
@@ -1035,8 +1077,9 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 					 (double)_hn_servo_lag_limit_rad,
 					 (double)_hn_wrench_rate_feedforward_scale,
 					 (double)_hn_wrench_rate_feedback_scale);
-				PX4_INFO("HN SERVO feedback monitor %s age %.1fms pos %.2f %.2f %.2f %.2f",
+				PX4_INFO("HN SERVO feedback observer %s age %.1fms tc %.2f pos %.2f %.2f %.2f %.2f",
 					 servo_feedback_fresh ? "measured" : "missing", (double)servo_feedback_age_ms,
+					 (double)_hn_servo_feedback_time_constant_s,
 					 (double)_hnuter_servo_feedback.position[0], (double)_hnuter_servo_feedback.position[1],
 					 (double)_hnuter_servo_feedback.position[2], (double)_hnuter_servo_feedback.position[3]);
 				PX4_INFO("HN SERVO feedback velocity %.2f %.2f %.2f %.2f",
@@ -1077,6 +1120,7 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 		_hnuter_servo_command_angle.setZero();
 		_hnuter_servo_estimated_angle.setZero();
 		_hnuter_servo_rate_command.setZero();
+		_last_hnuter_servo_feedback_sample = 0;
 		_hnuter_servo_delay_initialized = false;
 		_hnuter_wrench_rate_mode_prev = false;
 	}

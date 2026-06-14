@@ -647,6 +647,22 @@ PARAM_DEFINE_INT32(HN_LQRI_DEBUG, 0);
 PARAM_DEFINE_FLOAT(HN_SERVO_TC, 0.12f);
 
 /**
+ * HNUTER servo feedback observer time constant
+ *
+ * Low-pass correction time constant used to fuse measured tilt-joint position
+ * into the mode 3/4 servo state observer. A nonzero time constant prevents
+ * simulation or sensor jitter from being injected directly into the
+ * differential allocation Jacobian while still correcting model drift.
+ *
+ * @min 0.01
+ * @max 0.50
+ * @unit s
+ * @decimal 2
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(HN_SERVO_FB_TC, 0.08f);
+
+/**
  * HNUTER servo rate limit
  *
  * Maximum tilt-servo angular speed used by the HNUTER mode 3 delay model,
@@ -659,7 +675,7 @@ PARAM_DEFINE_FLOAT(HN_SERVO_TC, 0.12f);
  * @decimal 1
  * @group Multicopter Rate Control
  */
-PARAM_DEFINE_FLOAT(HN_SERVO_RATE, 6.0f);
+PARAM_DEFINE_FLOAT(HN_SERVO_RATE, 2.7f);
 
 /**
  * HNUTER servo lead time
