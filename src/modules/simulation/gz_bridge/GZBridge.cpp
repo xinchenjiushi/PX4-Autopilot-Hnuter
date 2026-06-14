@@ -132,6 +132,10 @@ int GZBridge::init()
 		}
 	}
 
+	if (_model_name.find("hnuter") != std::string::npos && !subscribeJointState(false)) {
+		return PX4_ERROR;
+	}
+
 	// ESC mixing interface
 	if (!_mixing_interface_esc.init(_model_name)) {
 		PX4_ERR("failed to init ESC output");
@@ -328,6 +332,18 @@ bool GZBridge::subscribeOpticalFlow(bool required)
 	return true;
 }
 
+bool GZBridge::subscribeJointState(bool required)
+{
+	const std::string joint_state_topic = "/world/" + _world_name + "/model/" + _model_name + "/joint_state";
+
+	if (!_node.Subscribe(joint_state_topic, &GZBridge::jointStateCallback, this)) {
+		PX4_WARN("failed to subscribe to %s", joint_state_topic.c_str());
+		return required ? false : true;
+	}
+
+	return true;
+}
+
 void GZBridge::clockCallback(const gz::msgs::Clock &msg)
 {
 	// NOTE: PX4-SITL time needs to stay in sync with gz, so this clock-sync will happen on every callback.
@@ -378,6 +394,40 @@ void GZBridge::opticalFlowCallback(const px4::msgs::OpticalFlow &msg)
 	// Distance will come from vehicle distance sensor
 
 	_optical_flow_pub.publish(report);
+}
+
+void GZBridge::jointStateCallback(const gz::msgs::Model &msg)
+{
+	hnuter_servo_feedback_s feedback{};
+	feedback.timestamp = hrt_absolute_time();
+	feedback.timestamp_sample = feedback.timestamp;
+
+	for (const auto &joint : msg.joint()) {
+		int index = -1;
+
+		if (joint.name() == "rj2") {
+			index = 0;
+
+		} else if (joint.name() == "lj2") {
+			index = 1;
+
+		} else if (joint.name() == "rj1") {
+			index = 2;
+
+		} else if (joint.name() == "lj1") {
+			index = 3;
+		}
+
+		if (index >= 0 && joint.has_axis1()) {
+			feedback.position[index] = static_cast<float>(joint.axis1().position());
+			feedback.velocity[index] = static_cast<float>(joint.axis1().velocity());
+			feedback.valid_mask |= 1u << index;
+		}
+	}
+
+	if (feedback.valid_mask != 0) {
+		_hnuter_servo_feedback_pub.publish(feedback);
+	}
 }
 
 void GZBridge::magnetometerCallback(const gz::msgs::Magnetometer &msg)

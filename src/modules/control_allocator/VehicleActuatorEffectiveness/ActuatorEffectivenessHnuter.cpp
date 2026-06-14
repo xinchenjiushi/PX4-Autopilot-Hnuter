@@ -583,6 +583,18 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 	}
 
 	const bool differential_allocation_active = _hn_ctrl_mode == 2 || _hn_ctrl_mode == 3 || pure_wrench_rate_allocation_active;
+	_hnuter_servo_feedback_sub.update(&_hnuter_servo_feedback);
+	bool servo_feedback_fresh = wrench_rate_allocation_active
+				    && _hnuter_servo_feedback.valid_mask == 0x0f
+				    && _hnuter_servo_feedback.timestamp != 0
+				    && now >= _hnuter_servo_feedback.timestamp
+				    && now - _hnuter_servo_feedback.timestamp < 100000;
+
+	for (int i = 0; i < 4 && servo_feedback_fresh; i++) {
+		servo_feedback_fresh = PX4_ISFINITE(_hnuter_servo_feedback.position[i])
+				       && PX4_ISFINITE(_hnuter_servo_feedback.velocity[i]);
+	}
+
 	const float servo_command_rate_limit_rad_s = wrench_rate_allocation_active ?
 			_hn_servo_rate_limit_rad_s : model.servo_rate_limit_rad_s;
 	hnuter::ModelParams actuator_rate_model = model;
@@ -647,6 +659,7 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 				_hnuter_servo_command_angle(1) = actuator_target(4);
 				_hnuter_servo_command_angle(2) = actuator_target(5);
 				_hnuter_servo_command_angle(3) = actuator_target(6);
+
 				_hnuter_servo_estimated_angle = _hnuter_servo_command_angle;
 				_hnuter_servo_rate_command.setZero();
 				_hn_diff_wrench_rate_filt.setZero();
@@ -989,6 +1002,8 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 
 			if (wrench_rate_allocation_active) {
 				const float wrench_rate_age_ms = have_wrench_rate_sp ? (now - wrench_rate_sp.timestamp) * 1e-3f : -1.f;
+				const float servo_feedback_age_ms = servo_feedback_fresh ?
+						(now - _hnuter_servo_feedback.timestamp) * 1e-3f : -1.f;
 				PX4_INFO("HN RATE Wdot f %.2f %.2f %.2f | t %.2f %.2f %.2f | fresh %d age %.1fms",
 					 (double)commanded_wrench_rate(0), (double)commanded_wrench_rate(1), (double)commanded_wrench_rate(2),
 					 (double)commanded_wrench_rate(3), (double)commanded_wrench_rate(4), (double)commanded_wrench_rate(5),
@@ -1020,6 +1035,13 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 					 (double)_hn_servo_lag_limit_rad,
 					 (double)_hn_wrench_rate_feedforward_scale,
 					 (double)_hn_wrench_rate_feedback_scale);
+				PX4_INFO("HN SERVO feedback monitor %s age %.1fms pos %.2f %.2f %.2f %.2f",
+					 servo_feedback_fresh ? "measured" : "missing", (double)servo_feedback_age_ms,
+					 (double)_hnuter_servo_feedback.position[0], (double)_hnuter_servo_feedback.position[1],
+					 (double)_hnuter_servo_feedback.position[2], (double)_hnuter_servo_feedback.position[3]);
+				PX4_INFO("HN SERVO feedback velocity %.2f %.2f %.2f %.2f",
+					 (double)_hnuter_servo_feedback.velocity[0], (double)_hnuter_servo_feedback.velocity[1],
+					 (double)_hnuter_servo_feedback.velocity[2], (double)_hnuter_servo_feedback.velocity[3]);
 				PX4_INFO("HN MODE4 params ff %.2f werr %.2f wr_tc %.2f ar_tc %.2f tilt_w %.2f unw_f %.1f unw_a %.2f",
 					 (double)_hn_diff_rate_feedforward_scale,
 					 (double)_hn_diff_wrench_error_feedback_s,

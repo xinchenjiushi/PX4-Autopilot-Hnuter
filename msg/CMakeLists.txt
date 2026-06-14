@@ -115,6 +115,7 @@ set(msg_files
 	Gripper.msg
 	HealthReport.msg
 	HeaterStatus.msg
+	HnuterServoFeedback.msg
 	HnuterWrenchRateSetpoint.msg
 	HoverThrustEstimate.msg
 	InputRc.msg

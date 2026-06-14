@@ -50,6 +50,7 @@
 #include <drivers/drv_hrt.h>
 
 #include <uORB/Subscription.hpp>
+#include <uORB/topics/hnuter_servo_feedback.h>
 #include <uORB/topics/vehicle_control_mode.h>
 #include <uORB/topics/hnuter_wrench_rate_setpoint.h>
 #include <uORB/topics/vehicle_land_detected.h>
@@ -100,7 +101,9 @@ private:
 
 	uORB::Subscription _vehicle_land_detected_sub{ORB_ID(vehicle_land_detected)};
 	bool _landed{true};
+	uORB::Subscription _hnuter_servo_feedback_sub{ORB_ID(hnuter_servo_feedback)};
 	uORB::Subscription _hnuter_wrench_rate_setpoint_sub{ORB_ID(hnuter_wrench_rate_setpoint)};
+	hnuter_servo_feedback_s _hnuter_servo_feedback{};
 
 	param_t _param_sim_gz_ec_min1{PARAM_INVALID};
 	param_t _param_sim_gz_ec_max1{PARAM_INVALID};
