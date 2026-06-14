@@ -747,5 +747,12 @@
       <cmd_min>-1.57</cmd_min>
     </plugin>
 
+    <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher">
+      <joint_name>rj2</joint_name>
+      <joint_name>lj2</joint_name>
+      <joint_name>rj1</joint_name>
+      <joint_name>lj1</joint_name>
+    </plugin>
+
   </model>
 </sdf>
