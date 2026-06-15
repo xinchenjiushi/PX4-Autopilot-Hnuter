@@ -398,35 +398,75 @@ void GZBridge::opticalFlowCallback(const px4::msgs::OpticalFlow &msg)
 
 void GZBridge::jointStateCallback(const gz::msgs::Model &msg)
 {
-	hnuter_servo_feedback_s feedback{};
-	feedback.timestamp = hrt_absolute_time();
-	feedback.timestamp_sample = feedback.timestamp;
+	static constexpr float rotor_velocity_slowdown = 10.f;
+
+	hnuter_servo_feedback_s servo_feedback{};
+	hnuter_actuator_feedback_s actuator_feedback{};
+	const uint64_t timestamp = hrt_absolute_time();
+	servo_feedback.timestamp = timestamp;
+	servo_feedback.timestamp_sample = timestamp;
+	actuator_feedback.timestamp = timestamp;
+	actuator_feedback.timestamp_sample = timestamp;
 
 	for (const auto &joint : msg.joint()) {
-		int index = -1;
+		int servo_index = -1;
+		int rotor_index = -1;
 
 		if (joint.name() == "rj2") {
-			index = 0;
+			servo_index = 0;
 
 		} else if (joint.name() == "lj2") {
-			index = 1;
+			servo_index = 1;
 
 		} else if (joint.name() == "rj1") {
-			index = 2;
+			servo_index = 2;
 
 		} else if (joint.name() == "lj1") {
-			index = 3;
+			servo_index = 3;
+
+		} else if (joint.name() == "xyj1") {
+			rotor_index = 0;
+
+		} else if (joint.name() == "xyj2") {
+			rotor_index = 1;
+
+		} else if (joint.name() == "xyj3") {
+			rotor_index = 2;
+
+		} else if (joint.name() == "xyj4") {
+			rotor_index = 3;
+
+		} else if (joint.name() == "xyj5") {
+			rotor_index = 4;
 		}
 
-		if (index >= 0 && joint.has_axis1()) {
-			feedback.position[index] = static_cast<float>(joint.axis1().position());
-			feedback.velocity[index] = static_cast<float>(joint.axis1().velocity());
-			feedback.valid_mask |= 1u << index;
+		if (!joint.has_axis1()) {
+			continue;
+		}
+
+		if (servo_index >= 0) {
+			const float position = static_cast<float>(joint.axis1().position());
+			const float velocity = static_cast<float>(joint.axis1().velocity());
+			servo_feedback.position[servo_index] = position;
+			servo_feedback.velocity[servo_index] = velocity;
+			servo_feedback.valid_mask |= 1u << servo_index;
+			actuator_feedback.servo_position[servo_index] = position;
+			actuator_feedback.servo_velocity[servo_index] = velocity;
+			actuator_feedback.servo_valid_mask |= 1u << servo_index;
+
+		} else if (rotor_index >= 0) {
+			actuator_feedback.rotor_velocity[rotor_index] =
+				static_cast<float>(joint.axis1().velocity()) * rotor_velocity_slowdown;
+			actuator_feedback.rotor_valid_mask |= 1u << rotor_index;
 		}
 	}
 
-	if (feedback.valid_mask != 0) {
-		_hnuter_servo_feedback_pub.publish(feedback);
+	if (servo_feedback.valid_mask != 0) {
+		_hnuter_servo_feedback_pub.publish(servo_feedback);
+	}
+
+	if (actuator_feedback.rotor_valid_mask != 0 || actuator_feedback.servo_valid_mask != 0) {
+		_hnuter_actuator_feedback_pub.publish(actuator_feedback);
 	}
 }
 

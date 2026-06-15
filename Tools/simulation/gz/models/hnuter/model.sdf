@@ -748,6 +748,11 @@
     </plugin>
 
     <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher">
+      <joint_name>xyj1</joint_name>
+      <joint_name>xyj2</joint_name>
+      <joint_name>xyj3</joint_name>
+      <joint_name>xyj4</joint_name>
+      <joint_name>xyj5</joint_name>
       <joint_name>rj2</joint_name>
       <joint_name>lj2</joint_name>
       <joint_name>rj1</joint_name>
