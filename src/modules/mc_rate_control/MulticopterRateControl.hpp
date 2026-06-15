@@ -34,6 +34,7 @@
 #pragma once
 
 #include <lib/hnuter/hnuter_model_params.hpp>
+#include <lib/hnuter/hnuter_paper_model.hpp>
 #include <lib/rate_control/rate_control.hpp>
 #include <lib/mathlib/math/filter/AlphaFilter.hpp>
 #include <lib/matrix/matrix/math.hpp>
@@ -63,6 +64,7 @@
 #include <uORB/topics/vehicle_status.h>
 #include <uORB/topics/vehicle_thrust_setpoint.h>
 #include <uORB/topics/vehicle_torque_setpoint.h>
+#include <uORB/topics/hnuter_actuator_feedback.h>
 #include <uORB/topics/hnuter_wrench_rate_setpoint.h>
 #include <uORB/topics/trajectory_setpoint.h>
 #include <uORB/topics/vehicle_acceleration.h>
@@ -110,6 +112,15 @@ private:
 				  matrix::Vector3f *torque_derivative_body = nullptr,
 				  matrix::Vector3f *body_jerk = nullptr,
 				  matrix::Vector3f *angular_jerk = nullptr);
+	bool runHnuterPaperLqriControl(const vehicle_angular_velocity_s &angular_velocity, float dt,
+				       const matrix::Vector3f &rates, const vehicle_odometry_s &odom,
+				       const vehicle_attitude_s &att, const trajectory_setpoint_s &traj_sp,
+				       const vehicle_attitude_setpoint_s &att_sp, const vehicle_acceleration_s &accel,
+				       const hnuter_actuator_feedback_s &actuator_feedback, bool have_att_sp,
+				       matrix::Vector3f &f_body, matrix::Vector3f &tau_c,
+				       matrix::Vector3f &force_derivative_body,
+				       matrix::Vector3f &torque_derivative_body,
+				       matrix::Vector3f &body_jerk, matrix::Vector3f &angular_jerk);
 	void applyHnuterYawExcitation(const vehicle_angular_velocity_s &angular_velocity, int32_t hn_ctrl_mode,
 				      const hnuter::ModelParams &model, matrix::Vector3f &tau_c);
 	void resetHnuterControllerState();
@@ -128,6 +139,7 @@ private:
 	uORB::Subscription _vehicle_attitude_setpoint_sub{ORB_ID(vehicle_attitude_setpoint)};
 	uORB::Subscription _trajectory_setpoint_sub{ORB_ID(trajectory_setpoint)};
 	uORB::Subscription _vehicle_acceleration_sub{ORB_ID(vehicle_acceleration)};
+	uORB::Subscription _hnuter_actuator_feedback_sub{ORB_ID(hnuter_actuator_feedback)};
 
 	uORB::SubscriptionInterval _parameter_update_sub{ORB_ID(parameter_update), 1_s};
 
@@ -175,10 +187,15 @@ private:
 	matrix::Vector3f _hnuter_lqri_ang_accel_filt{};
 	matrix::Vector3f _hnuter_mode3_prev_force_body{};
 	matrix::Vector3f _hnuter_mode3_prev_tau{};
+	matrix::Vector3f _hnuter_paper_integral_pos_error{};
+	matrix::Vector3f _hnuter_paper_integral_attitude_error{};
+	matrix::Vector3f _hnuter_paper_accel_world_filt{};
+	matrix::Vector3f _hnuter_paper_ang_accel_filt{};
 	matrix::Vector2f _hnuter_xy_lock_position{};
 	bool _hnuter_xy_lock_initialized{false};
 	bool _hnuter_lqri_initialized{false};
 	bool _hnuter_mode3_wrench_rate_initialized{false};
+	bool _hnuter_paper_initialized{false};
 	bool _hnuter_prev_armed{false};
 	bool _hnuter_prev_landed{true};
 	bool _hnuter_lqri_fallback_warned{false};

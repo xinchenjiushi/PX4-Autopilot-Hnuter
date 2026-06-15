@@ -318,15 +318,18 @@ PARAM_DEFINE_FLOAT(MC_YAW_TQ_CUTOFF, 2.f);
  * integrate actuator rates ahead of the physical servo response. Pure
  * differential allocation uses the same jerk-derived wrench-rate interface,
  * but computes actuator rates directly from the local allocation Jacobian and
- * the tilt-servo first-order model.
+ * the tilt-servo first-order model. Paper LQRI uses the Eq. (44) CARE gain,
+ * Eq. (23)/(43) feedback linearization, and a 5-rotor/4-servo differential
+ * allocation path based on measured actuator state.
  *
  * @value 0 PID force/torque controller
  * @value 1 LQRI force/torque controller
  * @value 2 LQRI differential allocation (experimental)
  * @value 3 LQRI servo-delay-aware wrench-rate allocation (experimental)
  * @value 4 LQRI pure differential allocation (experimental)
+ * @value 5 Paper LQRI and 6x9 differential allocation (experimental)
  * @min 0
- * @max 4
+ * @max 5
  * @group Multicopter Rate Control
  */
 PARAM_DEFINE_INT32(HN_CTRL_MODE, 0);

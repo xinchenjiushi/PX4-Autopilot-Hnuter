@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Generate a conservative HNUTER jerk-level LQRI gain table.
+"""Generate the paper-consistent HNUTER jerk-level LQRI gain.
 
-The controller code uses the paper's 24-state error layout:
+The state order follows Allenspach et al. Eq. (21)/(44):
 
-  [pos, pos_integral, vel, acc, attitude, attitude_integral, omega, angular_acc]
+  [position_error, position_error_integral, velocity_error,
+   acceleration_error, attitude_error, attitude_error_integral,
+   angular_velocity_error, angular_acceleration_error]
 
-This script solves six independent continuous-time LQR problems for the four
-state chain [error, integral(error), error_rate, error_acceleration] with jerk
-as the virtual input. It prints a C++ 6x24 gain table. Without
-`--care`, it prints the tuned defaults currently used by the firmware.
+Each entry is three dimensional, giving a 24-state system. The virtual input is
+the three linear and three angular jerk corrections. Q and R default to Table 5.
 """
 
 import argparse
@@ -17,129 +17,105 @@ import sys
 import numpy as np
 
 
-AXES = (
-    ("x", 0, (3.4, 0.20, 6.8, 4.5)),
-    ("y", 1, (3.4, 0.20, 6.8, 4.5)),
-    ("z", 2, (5.0, 0.35, 8.0, 4.5)),
-    ("roll", 3, (24.0, 0.80, 18.0, 4.0)),
-    ("pitch", 4, (24.0, 0.80, 18.0, 4.0)),
-    ("yaw", 5, (16.0, 0.40, 14.0, 0.6)),
-)
+STATE_BLOCKS = 8
+BLOCK_SIZE = 3
+STATE_SIZE = STATE_BLOCKS * BLOCK_SIZE
+INPUT_SIZE = 6
 
 
-def solve_axis_gain(q, r):
+def build_error_dynamics():
+    """Return the Eq. (44) continuous-time A and B matrices."""
+    a = np.zeros((STATE_SIZE, STATE_SIZE))
+    b = np.zeros((STATE_SIZE, INPUT_SIZE))
+    identity = np.eye(BLOCK_SIZE)
+
+    a[0:3, 6:9] = identity
+    a[3:6, 0:3] = identity
+    a[6:9, 9:12] = identity
+    a[12:15, 18:21] = identity
+    a[15:18, 12:15] = identity
+    a[18:21, 21:24] = identity
+    b[9:12, 0:3] = identity
+    b[21:24, 3:6] = identity
+    return a, b
+
+
+def table5_weights():
+    q_diagonal = np.concatenate(
+        (
+            np.full(3, 200.0),
+            np.full(3, 50.0),
+            np.full(3, 100.0),
+            np.zeros(3),
+            np.full(3, 100.0),
+            np.full(3, 100.0),
+            np.full(3, 200.0),
+            np.zeros(3),
+        )
+    )
+    r_diagonal = np.array((1.0, 1.0, 0.2, 1.0, 1.0, 1.0))
+    return np.diag(q_diagonal), np.diag(r_diagonal)
+
+
+def solve_gain(a, b, q, r):
     try:
         from scipy.linalg import solve_continuous_are
     except ImportError as exc:
         raise RuntimeError("scipy is required: python3 -m pip install scipy") from exc
 
-    a = np.array(
-        [
-            [0.0, 0.0, 1.0, 0.0],
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-            [0.0, 0.0, 0.0, 0.0],
-        ]
-    )
-    b = np.array([[0.0], [0.0], [0.0], [1.0]])
-    q_matrix = np.diag(q)
-    r_matrix = np.array([[r]])
-    p = solve_continuous_are(a, b, q_matrix, r_matrix)
-    return np.linalg.solve(r_matrix, b.T @ p).reshape(4)
+    p = solve_continuous_are(a, b, q, r)
+    gain = np.linalg.solve(r, b.T @ p)
+    poles = np.linalg.eigvals(a - b @ gain)
+    return gain, poles
 
 
-def default_gain_table():
-    gain = np.zeros((6, 24))
+def print_cpp_table(gain, poles, symbol):
+    print("// Generated from Allenspach et al. Eq. (44) and Table 5.")
+    print("// State: [ep, ep_i, ev, ea, eR, eR_i, eomega, epsi].")
+    print("// Control law: u_bar = -K * e.")
+    pole_text = ", ".join(f"{pole.real:.6f}{pole.imag:+.6f}j" for pole in sorted(poles, key=lambda value: value.real))
+    print(f"// Closed-loop poles: {pole_text}")
+    print(f"static constexpr float {symbol}[6][24] = {{")
 
-    for _, row, values in AXES:
-        if row < 3:
-            cols = (row, row + 3, row + 6, row + 9)
-        else:
-            att_axis = row - 3
-            cols = (att_axis + 12, att_axis + 15, att_axis + 18, att_axis + 21)
+    for row in range(INPUT_SIZE):
+        values = []
 
-        for col, value in zip(cols, values):
-            gain[row, col] = value
+        for column in range(STATE_SIZE):
+            value = float(gain[row, column])
+            values.append("0.f" if abs(value) < 1e-10 else f"{value:.8f}f")
 
-    return gain
-
-
-def care_gain_table(args):
-    gain = np.zeros((6, 24))
-    q_linear = [args.q_pos, args.q_integral, args.q_vel, args.q_acc]
-    q_vertical = [args.q_z_pos, args.q_z_integral, args.q_z_vel, args.q_z_acc]
-    q_attitude = [args.q_att, args.q_att_integral, args.q_rate, args.q_ang_acc]
-
-    for _, row, _ in AXES:
-        if row < 2:
-            values = solve_axis_gain(q_linear, args.r_linear)
-            cols = (row, row + 3, row + 6, row + 9)
-        elif row == 2:
-            values = solve_axis_gain(q_vertical, args.r_linear)
-            cols = (row, row + 3, row + 6, row + 9)
-        else:
-            values = solve_axis_gain(q_attitude, args.r_angular)
-            att_axis = row - 3
-            cols = (att_axis + 12, att_axis + 15, att_axis + 18, att_axis + 21)
-
-        for col, value in zip(cols, values):
-            gain[row, col] = value
-
-    return gain
-
-
-def print_cpp_table(gain, args):
-    print(
-        "// HNUTER model reference: "
-        f"mass={args.mass:.3f} kg, inertia=({args.jxx:.9f}, {args.jyy:.9f}, {args.jzz:.9f}) kg*m^2"
-    )
-    print(f"static constexpr float {args.symbol}[6][24] = {{")
-
-    for row in range(6):
-        formatted = []
-
-        for col in range(24):
-            value = float(gain[row, col])
-            formatted.append(" 0.f" if abs(value) < 1e-12 else f"{value: .6f}f")
-
-        values = ", ".join(formatted)
-        suffix = "," if row < 5 else ""
-        print(f"\t{{ {values} }}{suffix}")
+        suffix = "," if row < INPUT_SIZE - 1 else ""
+        print("\t{ " + ", ".join(values) + " }" + suffix)
 
     print("};")
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--care", action="store_true", help="solve CARE using scipy instead of printing tuned defaults")
-    parser.add_argument("--symbol", default="LQRI_K", help="C++ symbol name for the generated gain table")
-    parser.add_argument("--mass", type=float, default=4.5, help="HNUTER mass, emitted as reference metadata")
-    parser.add_argument("--jxx", type=float, default=0.076945537, help="HNUTER roll inertia, emitted as reference metadata")
-    parser.add_argument("--jyy", type=float, default=0.076945537, help="HNUTER pitch inertia, emitted as reference metadata")
-    parser.add_argument("--jzz", type=float, default=0.12824256, help="HNUTER yaw inertia, emitted as reference metadata")
-    parser.add_argument("--q-pos", type=float, default=6.0)
-    parser.add_argument("--q-integral", type=float, default=0.08)
-    parser.add_argument("--q-vel", type=float, default=5.0)
-    parser.add_argument("--q-acc", type=float, default=1.0)
-    parser.add_argument("--q-z-pos", type=float, default=12.0)
-    parser.add_argument("--q-z-integral", type=float, default=0.20)
-    parser.add_argument("--q-z-vel", type=float, default=7.0)
-    parser.add_argument("--q-z-acc", type=float, default=1.4)
-    parser.add_argument("--q-att", type=float, default=18.0)
-    parser.add_argument("--q-att-integral", type=float, default=0.10)
-    parser.add_argument("--q-rate", type=float, default=7.0)
-    parser.add_argument("--q-ang-acc", type=float, default=0.8)
-    parser.add_argument("--r-linear", type=float, default=1.0)
-    parser.add_argument("--r-angular", type=float, default=1.0)
+    parser.add_argument("--symbol", default="PAPER_LQRI_K", help="C++ gain symbol")
+    parser.add_argument("--check-only", action="store_true", help="only validate stability and print metadata")
     args = parser.parse_args()
 
+    a, b = build_error_dynamics()
+    q, r = table5_weights()
+
     try:
-        gain = care_gain_table(args) if args.care else default_gain_table()
-    except RuntimeError as err:
-        print(err, file=sys.stderr)
+        gain, poles = solve_gain(a, b, q, r)
+    except RuntimeError as error:
+        print(error, file=sys.stderr)
         return 1
 
-    print_cpp_table(gain, args)
+    stable = bool(np.all(np.real(poles) < 0.0))
+    print(f"CARE stable: {stable}", file=sys.stderr)
+    print(f"maximum pole real part: {np.max(np.real(poles)):.9f}", file=sys.stderr)
+    print(f"gain shape: {gain.shape}", file=sys.stderr)
+
+    if not stable:
+        return 2
+
+    if not args.check_only:
+        print_cpp_table(gain, poles, args.symbol)
+
     return 0
 
 

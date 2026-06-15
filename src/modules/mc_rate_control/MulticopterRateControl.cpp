@@ -34,6 +34,7 @@
 #include "MulticopterRateControl.hpp"
 
 #include <lib/hnuter/hnuter_lqri_gain.hpp>
+#include <lib/hnuter/hnuter_paper_lqri_gain.hpp>
 #include <drivers/drv_hrt.h>
 #include <circuit_breaker/circuit_breaker.h>
 #include <mathlib/math/Limits.hpp>
@@ -105,6 +106,25 @@ void updateVectorLowPass(Vector3f &state, const Vector3f &input, float dt, float
 
 	const float alpha = math::constrain(dt / (tc + dt), 0.f, 1.f);
 	state += (input - state) * alpha;
+}
+
+Matrix3f fluInertiaToFrd(const Matrix3f &inertia_flu)
+{
+	const Vector3f sign{1.f, -1.f, -1.f};
+	Matrix3f inertia_frd{};
+
+	for (int row = 0; row < 3; row++) {
+		for (int column = 0; column < 3; column++) {
+			inertia_frd(row, column) = sign(row) * inertia_flu(row, column) * sign(column);
+		}
+	}
+
+	return inertia_frd;
+}
+
+Vector3f fluVectorToFrd(const Vector3f &vector_flu)
+{
+	return Vector3f{vector_flu(0), -vector_flu(1), -vector_flu(2)};
 }
 }
 
@@ -364,12 +384,19 @@ bool MulticopterRateControl::runHnuterControl(const vehicle_angular_velocity_s &
 	trajectory_setpoint_s traj_sp{};
 	vehicle_attitude_setpoint_s att_sp{};
 	vehicle_acceleration_s accel{};
+	hnuter_actuator_feedback_s actuator_feedback{};
 
 	const bool have_odom = _vehicle_odometry_sub.copy(&odom);
 	const bool have_att = _vehicle_attitude_sub.copy(&att);
 	const bool have_traj = _trajectory_setpoint_sub.copy(&traj_sp);
 	const bool have_att_sp = _vehicle_attitude_setpoint_sub.copy(&att_sp);
 	const bool have_accel = _vehicle_acceleration_sub.copy(&accel);
+	const bool have_actuator_feedback = _hnuter_actuator_feedback_sub.copy(&actuator_feedback)
+					    && actuator_feedback.rotor_valid_mask == 0x1f
+					    && actuator_feedback.servo_valid_mask == 0x0f
+					    && actuator_feedback.timestamp != 0
+					    && now >= actuator_feedback.timestamp
+					    && now - actuator_feedback.timestamp < 100000;
 
 	if (!_vehicle_control_mode.flag_armed || !have_odom || !have_att || !have_traj) {
 		resetHnuterControllerState();
@@ -506,6 +533,32 @@ bool MulticopterRateControl::runHnuterControl(const vehicle_angular_velocity_s &
 
 		control_ok = runHnuterPidControl(angular_velocity, dt, rates, odom, att, traj_sp, att_sp, have_att_sp,
 						 f_body, tau_c);
+
+	} else if (hn_ctrl_mode == 5 && have_accel && have_actuator_feedback) {
+		_hnuter_lqri_fallback_warned = false;
+		control_ok = runHnuterPaperLqriControl(angular_velocity, dt, rates, odom, att, traj_sp, att_sp, accel,
+						      actuator_feedback, have_att_sp, f_body, tau_c,
+						      force_derivative_body, torque_derivative_body,
+						      body_jerk, angular_jerk);
+		publish_wrench_rate = control_ok;
+
+	} else if (hn_ctrl_mode == 5) {
+		if (!_hnuter_lqri_fallback_warned) {
+			PX4_WARN("HN_CTRL_MODE 5 feedback unavailable, using mode 4 safety control");
+			_hnuter_lqri_fallback_warned = true;
+		}
+
+		if (have_accel) {
+			control_ok = runHnuterLqriControl(angular_velocity, dt, rates, odom, att, traj_sp, att_sp, accel,
+							  have_att_sp, 1.f, f_body, tau_c,
+							  &force_derivative_body, &torque_derivative_body,
+							  &body_jerk, &angular_jerk);
+			publish_wrench_rate = control_ok;
+
+		} else {
+			control_ok = runHnuterPidControl(angular_velocity, dt, rates, odom, att, traj_sp, att_sp,
+							 have_att_sp, f_body, tau_c);
+		}
 
 	} else {
 		if (!_hnuter_lqri_fallback_warned) {
@@ -789,9 +842,14 @@ void MulticopterRateControl::resetHnuterControllerState()
 	_hnuter_lqri_ang_accel_filt.setZero();
 	_hnuter_mode3_prev_force_body.setZero();
 	_hnuter_mode3_prev_tau.setZero();
+	_hnuter_paper_integral_pos_error.setZero();
+	_hnuter_paper_integral_attitude_error.setZero();
+	_hnuter_paper_accel_world_filt.setZero();
+	_hnuter_paper_ang_accel_filt.setZero();
 	_hnuter_xy_lock_initialized = false;
 	_hnuter_lqri_initialized = false;
 	_hnuter_mode3_wrench_rate_initialized = false;
+	_hnuter_paper_initialized = false;
 	_hnuter_mode3_prev_wrench_time = 0;
 	_hnuter_lqri_debug_time = 0;
 	_hnuter_lqri_blend_debug_time = 0;
@@ -1149,6 +1207,217 @@ bool MulticopterRateControl::runHnuterLqriControl(const vehicle_angular_velocity
 	}
 
 	return true;
+}
+
+bool MulticopterRateControl::runHnuterPaperLqriControl(
+	const vehicle_angular_velocity_s &angular_velocity, float dt, const matrix::Vector3f &rates,
+	const vehicle_odometry_s &odom, const vehicle_attitude_s &att, const trajectory_setpoint_s &traj_sp,
+	const vehicle_attitude_setpoint_s &att_sp, const vehicle_acceleration_s &accel,
+	const hnuter_actuator_feedback_s &actuator_feedback, bool have_att_sp,
+	matrix::Vector3f &f_body, matrix::Vector3f &tau_c,
+	matrix::Vector3f &force_derivative_body, matrix::Vector3f &torque_derivative_body,
+	matrix::Vector3f &body_jerk, matrix::Vector3f &angular_jerk)
+{
+	const hrt_abstime now = angular_velocity.timestamp_sample;
+	const Vector3f position{odom.position};
+	const Vector3f velocity{odom.velocity};
+	Vector3f position_reference{};
+	Vector3f velocity_reference{};
+	Vector3f acceleration_reference{};
+	fillHnuterTrajectorySetpoint(traj_sp, position, position_reference, velocity_reference, acceleration_reference);
+
+	const Dcmf rotation_world_from_body{Quatf(att.q)};
+	const Vector3f gravity_world{0.f, 0.f, hnuter::paper::kGravity};
+	const Vector3f measured_acceleration_body{accel.xyz};
+	const Vector3f measured_acceleration_world =
+		rotation_world_from_body * measured_acceleration_body + gravity_world;
+	const Vector3f measured_angular_acceleration{angular_velocity.xyz_derivative};
+	const float derivative_filter_tc = math::constrain(_param_hn_lqri_der_tc.get(), 0.f, 0.5f);
+
+	if (!_hnuter_paper_initialized) {
+		_hnuter_paper_accel_world_filt = measured_acceleration_world;
+		_hnuter_paper_ang_accel_filt = measured_angular_acceleration;
+		_hnuter_paper_initialized = true;
+	}
+
+	updateVectorLowPass(_hnuter_paper_accel_world_filt, measured_acceleration_world, dt, derivative_filter_tc);
+	updateVectorLowPass(_hnuter_paper_ang_accel_filt, measured_angular_acceleration, dt, derivative_filter_tc);
+
+	const Vector3f position_error = position - position_reference;
+	const Vector3f velocity_error = velocity - velocity_reference;
+	const Vector3f acceleration_error = _hnuter_paper_accel_world_filt - acceleration_reference;
+	_hnuter_paper_integral_pos_error += position_error * dt;
+
+	for (int i = 0; i < 3; i++) {
+		_hnuter_paper_integral_pos_error(i) =
+			math::constrain(_hnuter_paper_integral_pos_error(i), -2.f, 2.f);
+	}
+
+	Dcmf desired_rotation{};
+	bool desired_rotation_valid = false;
+	float yaw_rate_reference = 0.f;
+	const bool use_external_attitude_sp = _vehicle_control_mode.flag_control_offboard_enabled
+					      && !_vehicle_control_mode.flag_control_position_enabled
+					      && !_vehicle_control_mode.flag_control_velocity_enabled
+					      && !_vehicle_control_mode.flag_control_altitude_enabled;
+
+	if (have_att_sp && use_external_attitude_sp) {
+		const Quatf desired_quaternion{att_sp.q_d};
+
+		if (desired_quaternion.isAllFinite()) {
+			desired_rotation = Dcmf{desired_quaternion};
+			desired_rotation_valid = true;
+		}
+
+		if (PX4_ISFINITE(att_sp.yaw_sp_move_rate)) {
+			yaw_rate_reference = att_sp.yaw_sp_move_rate;
+		}
+	}
+
+	if (!desired_rotation_valid) {
+		const Eulerf current_euler{rotation_world_from_body};
+		float yaw_reference = current_euler.psi();
+
+		if (PX4_ISFINITE(traj_sp.yaw)) {
+			yaw_reference = traj_sp.yaw;
+		}
+
+		desired_rotation = Dcmf{Eulerf{0.f, 0.f, yaw_reference}};
+
+		if (PX4_ISFINITE(traj_sp.yawspeed)) {
+			yaw_rate_reference = traj_sp.yawspeed;
+		}
+	}
+
+	const Matrix3f attitude_error_matrix =
+		0.5f * (desired_rotation.transpose() * rotation_world_from_body
+			- rotation_world_from_body.transpose() * desired_rotation);
+	const Vector3f attitude_error{
+		attitude_error_matrix(2, 1),
+		attitude_error_matrix(0, 2),
+		attitude_error_matrix(1, 0)
+	};
+	_hnuter_paper_integral_attitude_error += attitude_error * dt;
+
+	for (int i = 0; i < 3; i++) {
+		_hnuter_paper_integral_attitude_error(i) =
+			math::constrain(_hnuter_paper_integral_attitude_error(i), -1.5f, 1.5f);
+	}
+
+	const Vector3f desired_angular_velocity_frame{0.f, 0.f, yaw_rate_reference};
+	const Vector3f angular_velocity_reference{
+		rotation_world_from_body.transpose() * desired_rotation * desired_angular_velocity_frame
+	};
+	const Vector3f angular_velocity_error = rates - angular_velocity_reference;
+	const Vector3f angular_acceleration_error = _hnuter_paper_ang_accel_filt;
+
+	float error[24] {};
+
+	for (int i = 0; i < 3; i++) {
+		error[i] = position_error(i);
+		error[i + 3] = _hnuter_paper_integral_pos_error(i);
+		error[i + 6] = velocity_error(i);
+		error[i + 9] = acceleration_error(i);
+		error[i + 12] = attitude_error(i);
+		error[i + 15] = _hnuter_paper_integral_attitude_error(i);
+		error[i + 18] = angular_velocity_error(i);
+		error[i + 21] = angular_acceleration_error(i);
+	}
+
+	Vector3f virtual_linear_jerk{};
+	Vector3f virtual_angular_jerk{};
+
+	for (int row = 0; row < 6; row++) {
+		float command = 0.f;
+
+		for (int column = 0; column < 24; column++) {
+			command -= hnuter::paper::PAPER_LQRI_K[row][column] * error[column];
+		}
+
+		if (row < 3) {
+			virtual_linear_jerk(row) = command;
+
+		} else {
+			virtual_angular_jerk(row - 3) = command;
+		}
+	}
+
+	Vector<float, hnuter::paper::kNumServos> servo_position{};
+
+	for (int i = 0; i < hnuter::paper::kNumServos; i++) {
+		servo_position(i) = actuator_feedback.servo_position[i];
+	}
+
+	const hnuter::paper::ModelState articulated_model = hnuter::paper::modelState(servo_position);
+	const Vector3f center_of_mass_body = fluVectorToFrd(articulated_model.rigid_body.center_of_mass);
+	const Matrix3f inertia_body = fluInertiaToFrd(articulated_model.rigid_body.inertia);
+	const Vector3f gravity_force_body{
+		rotation_world_from_body.transpose() * (gravity_world * hnuter::paper::kMass)
+	};
+	const Vector3f acceleration_jerk_reference{};
+
+	// Allenspach et al. Eq. (23).
+	force_derivative_body =
+		rates.cross(gravity_force_body)
+		+ Vector3f{rotation_world_from_body.transpose()
+			   * ((acceleration_jerk_reference + virtual_linear_jerk) * hnuter::paper::kMass)};
+
+	const Vector3f current_force_body = measured_acceleration_body * hnuter::paper::kMass;
+	const Vector3f angular_acceleration = _hnuter_paper_ang_accel_filt;
+	const Vector3f angular_momentum{inertia_body * rates};
+	const Vector3f angular_acceleration_momentum{inertia_body * angular_acceleration};
+	const Vector3f angular_reference_terms =
+		-rates.cross(angular_acceleration)
+		-angular_acceleration.cross(angular_velocity_reference)
+		+ rates.cross(rates.cross(angular_velocity_reference))
+		+ virtual_angular_jerk;
+
+	// Allenspach et al. Eq. (43), with zero reference angular acceleration and jerk.
+	torque_derivative_body =
+		rates.cross(center_of_mass_body).cross(current_force_body)
+		+ center_of_mass_body.cross(force_derivative_body)
+		+ 2.f * rates.cross(angular_acceleration_momentum)
+		+ angular_acceleration.cross(angular_momentum)
+		+ rates.cross(rates.cross(angular_momentum))
+		+ Vector3f{inertia_body * angular_reference_terms};
+
+	body_jerk = Vector3f{rotation_world_from_body.transpose() * virtual_linear_jerk};
+	angular_jerk = virtual_angular_jerk;
+
+	// Absolute wrench is published for telemetry and the Eq. (36) null-space preference only.
+	// Mode 5 tracking is driven solely by the derivative setpoint above.
+	f_body = Vector3f{
+		rotation_world_from_body.transpose()
+		* ((acceleration_reference - gravity_world) * hnuter::paper::kMass)
+	};
+	tau_c = center_of_mass_body.cross(f_body) + rates.cross(angular_momentum);
+
+	if (_param_hn_lqri_debug.get() > 0 && now - _hnuter_lqri_debug_time > 1_s) {
+		PX4_INFO("HN MODE5 e p %.2f %.2f %.2f | v %.2f %.2f %.2f | a %.2f %.2f %.2f",
+			 (double)position_error(0), (double)position_error(1), (double)position_error(2),
+			 (double)velocity_error(0), (double)velocity_error(1), (double)velocity_error(2),
+			 (double)acceleration_error(0), (double)acceleration_error(1), (double)acceleration_error(2));
+		PX4_INFO("HN MODE5 eR %.3f %.3f %.3f | ew %.3f %.3f %.3f | epsi %.2f %.2f %.2f",
+			 (double)attitude_error(0), (double)attitude_error(1), (double)attitude_error(2),
+			 (double)angular_velocity_error(0), (double)angular_velocity_error(1),
+			 (double)angular_velocity_error(2), (double)angular_acceleration_error(0),
+			 (double)angular_acceleration_error(1), (double)angular_acceleration_error(2));
+		PX4_INFO("HN MODE5 ubar j %.2f %.2f %.2f | zeta %.2f %.2f %.2f",
+			 (double)virtual_linear_jerk(0), (double)virtual_linear_jerk(1),
+			 (double)virtual_linear_jerk(2), (double)virtual_angular_jerk(0),
+			 (double)virtual_angular_jerk(1), (double)virtual_angular_jerk(2));
+		PX4_INFO("HN MODE5 Wdot f %.2f %.2f %.2f | t %.2f %.2f %.2f",
+			 (double)force_derivative_body(0), (double)force_derivative_body(1),
+			 (double)force_derivative_body(2), (double)torque_derivative_body(0),
+			 (double)torque_derivative_body(1), (double)torque_derivative_body(2));
+		PX4_INFO("HN MODE5 com %.3f %.3f %.3f | Jdiag %.4f %.4f %.4f",
+			 (double)center_of_mass_body(0), (double)center_of_mass_body(1),
+			 (double)center_of_mass_body(2), (double)inertia_body(0, 0),
+			 (double)inertia_body(1, 1), (double)inertia_body(2, 2));
+		_hnuter_lqri_debug_time = now;
+	}
+
+	return force_derivative_body.isAllFinite() && torque_derivative_body.isAllFinite();
 }
 
 void MulticopterRateControl::updateActuatorControlsStatus(const vehicle_torque_setpoint_s &vehicle_torque_setpoint,
