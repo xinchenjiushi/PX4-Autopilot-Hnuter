@@ -42,6 +42,7 @@
 #include "ActuatorEffectivenessHnuter.hpp"
 
 #include <lib/hnuter/hnuter_model_params.hpp>
+#include <lib/hnuter/hnuter_paper_model.hpp>
 #include <px4_platform_common/log.h>
 #include <mathlib/math/Limits.hpp>
 
@@ -73,6 +74,103 @@ static float thrustToNormalizedBidirectionalMotorControl(float thrust, float mot
 	const float control = velocity / max_velocity;
 
 	return (thrust > 0.f) ? math::constrain(control, 0.f, 1.f) : math::constrain(-control, -1.f, 0.f);
+}
+
+static float rotorVelocityToNormalizedControl(float velocity)
+{
+	if (velocity <= hnuter::paper::kMinRotorVelocity) {
+		return 0.f;
+	}
+
+	return math::constrain(
+		       (velocity - hnuter::paper::kMinRotorVelocity)
+		       / (hnuter::paper::kMaxRotorVelocity - hnuter::paper::kMinRotorVelocity),
+		       0.f, 1.f);
+}
+
+static float signedThrustToRotorVelocity(float thrust)
+{
+	if (fabsf(thrust) <= 1e-6f) {
+		return 0.f;
+	}
+
+	const float velocity = sqrtf(fabsf(thrust) / hnuter::paper::kMotorConstant);
+	return (thrust >= 0.f) ? velocity : -velocity;
+}
+
+static float rateToward(float target, float current, float magnitude)
+{
+	if (magnitude <= 0.f || fabsf(target - current) < 1e-3f) {
+		return 0.f;
+	}
+
+	return (target > current) ? magnitude : -magnitude;
+}
+
+static bool refinePaperStaticTarget(
+	matrix::Vector<float, hnuter::paper::kNumActuators> &target_state,
+	const matrix::Vector<float, 6> &desired_wrench, int iterations)
+{
+	matrix::Vector<float, 6> row_scale{};
+	row_scale(0) = 200.f;
+	row_scale(1) = 200.f;
+	row_scale(2) = 200.f;
+	row_scale(3) = 80.f;
+	row_scale(4) = 80.f;
+	row_scale(5) = 80.f;
+	matrix::Vector<float, hnuter::paper::kNumActuators> state_scale{};
+
+	for (int i = 0; i < hnuter::paper::kNumRotors; i++) {
+		state_scale(i) = 300.f;
+	}
+
+	for (int i = hnuter::paper::kNumRotors; i < hnuter::paper::kNumActuators; i++) {
+		state_scale(i) = 0.3f;
+	}
+
+	for (int iteration = 0; iteration < iterations; iteration++) {
+		matrix::Vector<float, hnuter::paper::kNumServos> servo_position{};
+
+		for (int i = 0; i < hnuter::paper::kNumServos; i++) {
+			servo_position(i) = target_state(hnuter::paper::kNumRotors + i);
+		}
+
+		const hnuter::paper::ModelState model = hnuter::paper::modelState(servo_position);
+		const matrix::Vector<float, 6> current_wrench =
+			hnuter::paper::actuatorStateToWrench(target_state, model);
+		const matrix::Vector<float, 6> wrench_error = desired_wrench - current_wrench;
+		const matrix::Matrix<float, 6, hnuter::paper::kNumActuators> jacobian =
+			hnuter::paper::allocationJacobian(target_state);
+		matrix::Matrix<float, 6, hnuter::paper::kNumActuators> normalized_jacobian{};
+		matrix::Vector<float, 6> normalized_error{};
+
+		for (int row = 0; row < 6; row++) {
+			normalized_error(row) = wrench_error(row) / row_scale(row);
+
+			for (int column = 0; column < hnuter::paper::kNumActuators; column++) {
+				normalized_jacobian(row, column) =
+					jacobian(row, column) * state_scale(column) / row_scale(row);
+			}
+		}
+
+		matrix::Matrix<float, hnuter::paper::kNumActuators, 6> inverse{};
+
+		if (!geninv(normalized_jacobian, inverse)) {
+			return false;
+		}
+
+		const matrix::Vector<float, hnuter::paper::kNumActuators> normalized_correction =
+			inverse * normalized_error;
+
+		for (int i = 0; i < hnuter::paper::kNumActuators; i++) {
+			target_state(i) += state_scale(i)
+					   * math::constrain(normalized_correction(i), -0.5f, 0.5f);
+		}
+
+		hnuter::paper::constrainActuatorState(target_state);
+	}
+
+	return true;
 }
 
 static float slewToward(float current, float target, float rate_limit, float dt)
@@ -435,6 +533,255 @@ void ActuatorEffectivenessHnuter::allocateAuxilaryControls(const float dt, int m
 {
 }
 
+void ActuatorEffectivenessHnuter::resetPaperDifferentialAllocation()
+{
+	_paper_last_update = 0;
+	_paper_debug_time = 0;
+	_paper_actuator_command.setZero();
+	_paper_actuator_rate.setZero();
+	_paper_static_target.setZero();
+	_paper_allocation_initialized = false;
+	_paper_inverse_warned = false;
+}
+
+bool ActuatorEffectivenessHnuter::updatePaperDifferentialAllocation(
+	hrt_abstime now, const matrix::Vector<float, 6> &desired_wrench,
+	const matrix::Vector<float, 7> &static_target, ActuatorVector &actuator_sp)
+{
+	_hnuter_actuator_feedback_sub.update(&_hnuter_actuator_feedback);
+	hnuter_wrench_rate_setpoint_s wrench_rate_setpoint{};
+	const bool have_wrench_rate = _hnuter_wrench_rate_setpoint_sub.copy(&wrench_rate_setpoint)
+				      && wrench_rate_setpoint.timestamp != 0
+				      && now >= wrench_rate_setpoint.timestamp
+				      && now - wrench_rate_setpoint.timestamp < 200000;
+	bool feedback_fresh = _hnuter_actuator_feedback.rotor_valid_mask == 0x1f
+			      && _hnuter_actuator_feedback.servo_valid_mask == 0x0f
+			      && _hnuter_actuator_feedback.timestamp != 0
+			      && now >= _hnuter_actuator_feedback.timestamp
+			      && now - _hnuter_actuator_feedback.timestamp < 100000;
+
+	for (int i = 0; i < hnuter::paper::kNumRotors && feedback_fresh; i++) {
+		feedback_fresh = PX4_ISFINITE(_hnuter_actuator_feedback.rotor_velocity[i]);
+	}
+
+	for (int i = 0; i < hnuter::paper::kNumServos && feedback_fresh; i++) {
+		feedback_fresh = PX4_ISFINITE(_hnuter_actuator_feedback.servo_position[i])
+				 && PX4_ISFINITE(_hnuter_actuator_feedback.servo_velocity[i]);
+	}
+
+	if (!feedback_fresh || !have_wrench_rate) {
+		resetPaperDifferentialAllocation();
+		return false;
+	}
+
+	matrix::Vector<float, hnuter::paper::kNumActuators> measured_state{};
+
+	for (int i = 0; i < 4; i++) {
+		measured_state(i) = fabsf(_hnuter_actuator_feedback.rotor_velocity[i]);
+	}
+
+	measured_state(4) = _hnuter_actuator_feedback.rotor_velocity[4];
+
+	for (int i = 0; i < hnuter::paper::kNumServos; i++) {
+		measured_state(hnuter::paper::kNumRotors + i) = _hnuter_actuator_feedback.servo_position[i];
+	}
+
+	hnuter::paper::constrainActuatorState(measured_state);
+
+	matrix::Vector<float, hnuter::paper::kNumActuators> target_state{};
+	target_state(0) = sqrtf(math::max(0.5f * static_target(0), 0.f) / hnuter::paper::kMotorConstant);
+	target_state(1) = target_state(0);
+	target_state(2) = sqrtf(math::max(0.5f * static_target(1), 0.f) / hnuter::paper::kMotorConstant);
+	target_state(3) = target_state(2);
+	target_state(4) = signedThrustToRotorVelocity(static_target(2));
+	target_state(5) = static_target(3);
+	target_state(6) = static_target(4);
+	target_state(7) = static_target(5);
+	target_state(8) = static_target(6);
+	hnuter::paper::constrainActuatorState(target_state);
+
+	if (_paper_allocation_initialized) {
+		target_state = _paper_static_target;
+	}
+
+	const int static_iterations = _paper_allocation_initialized ? 2 : 8;
+
+	if (!refinePaperStaticTarget(target_state, desired_wrench, static_iterations)) {
+		resetPaperDifferentialAllocation();
+		return false;
+	}
+
+	_paper_static_target = target_state;
+
+	float allocation_dt = 0.f;
+
+	if (_paper_last_update != 0 && now > _paper_last_update) {
+		allocation_dt = math::constrain((now - _paper_last_update) * 1e-6f, 0.f, 0.05f);
+	}
+
+	if (!_paper_allocation_initialized) {
+		_paper_actuator_command = measured_state;
+
+		float front_rotor_speed_sum = 0.f;
+
+		for (int i = 0; i < 4; i++) {
+			front_rotor_speed_sum += measured_state(i);
+		}
+
+		// Differential allocation is singular at zero rotor speed. Seed the
+		// initial static command once, then use only rate integration.
+		if (front_rotor_speed_sum < 4.f * hnuter::paper::kMinRotorVelocity) {
+			_paper_actuator_command = target_state;
+		}
+
+		_paper_actuator_rate.setZero();
+		_paper_allocation_initialized = true;
+	}
+
+	matrix::Vector<float, 6> requested_wrench_rate{};
+	requested_wrench_rate(0) = wrench_rate_setpoint.force_derivative[0];
+	requested_wrench_rate(1) = -wrench_rate_setpoint.force_derivative[1];
+	requested_wrench_rate(2) = -wrench_rate_setpoint.force_derivative[2];
+	requested_wrench_rate(3) = wrench_rate_setpoint.torque_derivative[0];
+	requested_wrench_rate(4) = -wrench_rate_setpoint.torque_derivative[1];
+	requested_wrench_rate(5) = -wrench_rate_setpoint.torque_derivative[2];
+
+	const matrix::Matrix<float, 6, hnuter::paper::kNumActuators> jacobian =
+		hnuter::paper::allocationJacobian(measured_state);
+	matrix::Vector<float, 6> row_scale{};
+	row_scale(0) = 200.f;
+	row_scale(1) = 200.f;
+	row_scale(2) = 200.f;
+	row_scale(3) = 80.f;
+	row_scale(4) = 80.f;
+	row_scale(5) = 80.f;
+	matrix::Matrix<float, 6, hnuter::paper::kNumActuators> scaled_jacobian{};
+	matrix::Vector<float, 6> scaled_wrench_rate{};
+
+	for (int row = 0; row < 6; row++) {
+		scaled_wrench_rate(row) = requested_wrench_rate(row) / row_scale(row);
+
+		for (int column = 0; column < hnuter::paper::kNumActuators; column++) {
+			scaled_jacobian(row, column) = jacobian(row, column) / row_scale(row);
+		}
+	}
+
+	matrix::Vector<float, hnuter::paper::kNumActuators> optimal_rate{};
+
+	for (int i = 0; i < hnuter::paper::kNumRotors; i++) {
+		optimal_rate(i) = rateToward(target_state(i), measured_state(i),
+					    hnuter::paper::kUnwindRotorAcceleration);
+	}
+
+	for (int i = hnuter::paper::kNumRotors; i < hnuter::paper::kNumActuators; i++) {
+		optimal_rate(i) = rateToward(target_state(i), measured_state(i),
+					    hnuter::paper::kUnwindServoRate);
+	}
+
+	hnuter::paper::constrainActuatorRate(optimal_rate);
+	const matrix::Vector<float, 6> residual =
+		scaled_wrench_rate - scaled_jacobian * optimal_rate;
+	matrix::Matrix<float, hnuter::paper::kNumActuators, 6> weighted_transpose{};
+
+	for (int actuator = 0; actuator < hnuter::paper::kNumActuators; actuator++) {
+		const float inverse_weight = (actuator < hnuter::paper::kNumRotors)
+					     ? 1.f : 1.f / hnuter::paper::kAllocationServoWeight;
+
+		for (int row = 0; row < 6; row++) {
+			weighted_transpose(actuator, row) =
+				inverse_weight * scaled_jacobian(row, actuator);
+		}
+	}
+
+	const matrix::Matrix<float, 6, 6> normal_matrix = scaled_jacobian * weighted_transpose;
+	matrix::Matrix<float, 6, 6> normal_inverse{};
+	const bool inverse_ok = geninv(normal_matrix, normal_inverse);
+
+	if (inverse_ok) {
+		_paper_inverse_warned = false;
+		_paper_actuator_rate = optimal_rate + weighted_transpose * normal_inverse * residual;
+		hnuter::paper::constrainActuatorRate(_paper_actuator_rate);
+
+		if (allocation_dt > 0.f) {
+			_paper_actuator_command += _paper_actuator_rate * allocation_dt;
+			hnuter::paper::constrainActuatorState(_paper_actuator_command);
+		}
+
+	} else {
+		_paper_actuator_rate.setZero();
+
+		if (!_paper_inverse_warned) {
+			PX4_WARN("HNUTER mode 5 allocation singular, holding integrated command");
+			_paper_inverse_warned = true;
+		}
+	}
+
+	const int num_rotors = _mc_rotors.geometry().num_rotors;
+	const int num_tilts = _tilts.count();
+
+	if (num_rotors < hnuter::paper::kNumRotors || num_tilts < hnuter::paper::kNumServos) {
+		resetPaperDifferentialAllocation();
+		return false;
+	}
+
+	for (int i = 0; i < 4; i++) {
+		actuator_sp(i) = rotorVelocityToNormalizedControl(_paper_actuator_command(i));
+	}
+
+	actuator_sp(4) = math::constrain(
+				 _paper_actuator_command(4) / hnuter::paper::kMaxRotorVelocity, -1.f, 1.f);
+
+	for (int i = 0; i < hnuter::paper::kNumServos; i++) {
+		actuator_sp(_first_tilt_idx + i) = math::constrain(
+				_paper_actuator_command(hnuter::paper::kNumRotors + i)
+				/ hnuter::paper::kMaxServoAngle, -1.f, 1.f);
+	}
+
+	if (_hn_lqri_debug > 0 && now - _paper_debug_time > 1000000) {
+		matrix::Vector<float, hnuter::paper::kNumServos> measured_servo{};
+
+		for (int i = 0; i < hnuter::paper::kNumServos; i++) {
+			measured_servo(i) = measured_state(hnuter::paper::kNumRotors + i);
+		}
+
+		const hnuter::paper::ModelState model = hnuter::paper::modelState(measured_servo);
+		const matrix::Vector<float, 6> measured_wrench =
+			hnuter::paper::actuatorStateToWrench(measured_state, model);
+		const matrix::Vector<float, 6> allocated_wrench_rate = jacobian * _paper_actuator_rate;
+		const matrix::Vector<float, 6> rate_error = requested_wrench_rate - allocated_wrench_rate;
+		const float feedback_age_ms = (now - _hnuter_actuator_feedback.timestamp) * 1e-3f;
+		const float wrench_rate_age_ms = (now - wrench_rate_setpoint.timestamp) * 1e-3f;
+
+		PX4_INFO("HN MODE5 feedback rotor %.1f %.1f %.1f %.1f %.1f | age %.1fms",
+			 (double)measured_state(0), (double)measured_state(1), (double)measured_state(2),
+			 (double)measured_state(3), (double)measured_state(4), (double)feedback_age_ms);
+		PX4_INFO("HN MODE5 servo measured %.3f %.3f %.3f %.3f | command %.3f %.3f %.3f %.3f",
+			 (double)measured_state(5), (double)measured_state(6),
+			 (double)measured_state(7), (double)measured_state(8),
+			 (double)_paper_actuator_command(5), (double)_paper_actuator_command(6),
+			 (double)_paper_actuator_command(7), (double)_paper_actuator_command(8));
+		PX4_INFO("HN MODE5 rate rotor %.1f %.1f %.1f %.1f %.1f | servo %.2f %.2f %.2f %.2f",
+			 (double)_paper_actuator_rate(0), (double)_paper_actuator_rate(1),
+			 (double)_paper_actuator_rate(2), (double)_paper_actuator_rate(3),
+			 (double)_paper_actuator_rate(4), (double)_paper_actuator_rate(5),
+			 (double)_paper_actuator_rate(6), (double)_paper_actuator_rate(7),
+			 (double)_paper_actuator_rate(8));
+		PX4_INFO("HN MODE5 Wdot req %.2f %.2f %.2f %.2f %.2f %.2f | age %.1fms inv %d",
+			 (double)requested_wrench_rate(0), (double)requested_wrench_rate(1),
+			 (double)requested_wrench_rate(2), (double)requested_wrench_rate(3),
+			 (double)requested_wrench_rate(4), (double)requested_wrench_rate(5),
+			 (double)wrench_rate_age_ms, (int)inverse_ok);
+		PX4_INFO("HN MODE5 Wdot err %.2f %.2f %.2f %.2f %.2f %.2f | Wz des/meas %.2f %.2f",
+			 (double)rate_error(0), (double)rate_error(1), (double)rate_error(2),
+			 (double)rate_error(3), (double)rate_error(4), (double)rate_error(5),
+			 (double)desired_wrench(2), (double)measured_wrench(2));
+		_paper_debug_time = now;
+	}
+
+	_paper_last_update = now;
+	return true;
+}
+
 void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM_AXES> &control_sp,
 			int matrix_index, ActuatorVector &actuator_sp, const ActuatorVector &actuator_min, const ActuatorVector &actuator_max)
 {
@@ -499,6 +846,7 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 		_hn_diff_wrench_rate_filter_initialized = false;
 		_hn_diff_state_rate_filter_initialized = false;
 		_differential_allocation_inverse_warned = false;
+		resetPaperDifferentialAllocation();
 		_armed_time = 0;
 		_prev_armed = false;
 		return;
@@ -580,6 +928,25 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 	alpha2 = math::constrain(alpha2, -alpha_limit, alpha_limit);
 	theta1 = math::constrain(theta1, -theta_limit, theta_limit);
 	theta2 = math::constrain(theta2, -theta_limit, theta_limit);
+
+	matrix::Vector<float, 7> paper_static_target{};
+	paper_static_target(0) = F2;
+	paper_static_target(1) = F1;
+	paper_static_target(2) = F3;
+	paper_static_target(3) = alpha2;
+	paper_static_target(4) = alpha1;
+	paper_static_target(5) = theta2;
+	paper_static_target(6) = theta1;
+	const matrix::Vector<float, 6> paper_desired_wrench{W};
+
+	if (_hn_ctrl_mode == 5) {
+		if (updatePaperDifferentialAllocation(now, paper_desired_wrench, paper_static_target, actuator_sp)) {
+			return;
+		}
+
+	} else if (_paper_allocation_initialized) {
+		resetPaperDifferentialAllocation();
+	}
 
 	hnuter_wrench_rate_setpoint_s wrench_rate_sp{};
 	const bool pure_wrench_rate_allocation_active = _hn_ctrl_mode == 4;

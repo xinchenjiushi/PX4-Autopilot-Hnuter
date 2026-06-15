@@ -50,6 +50,7 @@
 #include <drivers/drv_hrt.h>
 
 #include <uORB/Subscription.hpp>
+#include <uORB/topics/hnuter_actuator_feedback.h>
 #include <uORB/topics/hnuter_servo_feedback.h>
 #include <uORB/topics/vehicle_control_mode.h>
 #include <uORB/topics/hnuter_wrench_rate_setpoint.h>
@@ -83,6 +84,11 @@ public:
 private:
 
 	void updateParams() override;
+	bool updatePaperDifferentialAllocation(
+		hrt_abstime now, const matrix::Vector<float, 6> &desired_wrench,
+		const matrix::Vector<float, 7> &static_target,
+		ActuatorVector &actuator_sp);
+	void resetPaperDifferentialAllocation();
 
 	bool _collective_tilt_updated{true};
 	ActuatorEffectivenessRotors _mc_rotors;
@@ -102,8 +108,10 @@ private:
 	uORB::Subscription _vehicle_land_detected_sub{ORB_ID(vehicle_land_detected)};
 	bool _landed{true};
 	uORB::Subscription _hnuter_servo_feedback_sub{ORB_ID(hnuter_servo_feedback)};
+	uORB::Subscription _hnuter_actuator_feedback_sub{ORB_ID(hnuter_actuator_feedback)};
 	uORB::Subscription _hnuter_wrench_rate_setpoint_sub{ORB_ID(hnuter_wrench_rate_setpoint)};
 	hnuter_servo_feedback_s _hnuter_servo_feedback{};
+	hnuter_actuator_feedback_s _hnuter_actuator_feedback{};
 
 	param_t _param_sim_gz_ec_min1{PARAM_INVALID};
 	param_t _param_sim_gz_ec_max1{PARAM_INVALID};
@@ -172,4 +180,12 @@ private:
 	bool _hn_diff_wrench_rate_filter_initialized{false};
 	bool _hn_diff_state_rate_filter_initialized{false};
 	bool _differential_allocation_inverse_warned{false};
+
+	hrt_abstime _paper_last_update{0};
+	hrt_abstime _paper_debug_time{0};
+	matrix::Vector<float, 9> _paper_actuator_command{};
+	matrix::Vector<float, 9> _paper_actuator_rate{};
+	matrix::Vector<float, 9> _paper_static_target{};
+	bool _paper_allocation_initialized{false};
+	bool _paper_inverse_warned{false};
 };
