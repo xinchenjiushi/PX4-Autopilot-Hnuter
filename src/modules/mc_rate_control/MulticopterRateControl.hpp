@@ -191,11 +191,13 @@ private:
 	matrix::Vector3f _hnuter_paper_integral_attitude_error{};
 	matrix::Vector3f _hnuter_paper_accel_world_filt{};
 	matrix::Vector3f _hnuter_paper_ang_accel_filt{};
+	float _hnuter_paper_yaw_reference{0.f};
 	matrix::Vector2f _hnuter_xy_lock_position{};
 	bool _hnuter_xy_lock_initialized{false};
 	bool _hnuter_lqri_initialized{false};
 	bool _hnuter_mode3_wrench_rate_initialized{false};
 	bool _hnuter_paper_initialized{false};
+	bool _hnuter_paper_yaw_reference_initialized{false};
 	bool _hnuter_prev_armed{false};
 	bool _hnuter_prev_landed{true};
 	bool _hnuter_lqri_fallback_warned{false};

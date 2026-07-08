@@ -846,10 +846,12 @@ void MulticopterRateControl::resetHnuterControllerState()
 	_hnuter_paper_integral_attitude_error.setZero();
 	_hnuter_paper_accel_world_filt.setZero();
 	_hnuter_paper_ang_accel_filt.setZero();
+	_hnuter_paper_yaw_reference = 0.f;
 	_hnuter_xy_lock_initialized = false;
 	_hnuter_lqri_initialized = false;
 	_hnuter_mode3_wrench_rate_initialized = false;
 	_hnuter_paper_initialized = false;
+	_hnuter_paper_yaw_reference_initialized = false;
 	_hnuter_mode3_prev_wrench_time = 0;
 	_hnuter_lqri_debug_time = 0;
 	_hnuter_lqri_blend_debug_time = 0;
@@ -1276,13 +1278,21 @@ bool MulticopterRateControl::runHnuterPaperLqriControl(
 
 	if (!desired_rotation_valid) {
 		const Eulerf current_euler{rotation_world_from_body};
-		float yaw_reference = current_euler.psi();
 
-		if (PX4_ISFINITE(traj_sp.yaw)) {
-			yaw_reference = traj_sp.yaw;
+		if (!_hnuter_paper_yaw_reference_initialized) {
+			_hnuter_paper_yaw_reference = current_euler.psi();
+			_hnuter_paper_yaw_reference_initialized = true;
 		}
 
-		desired_rotation = Dcmf{Eulerf{0.f, 0.f, yaw_reference}};
+		if (PX4_ISFINITE(traj_sp.yaw)) {
+			_hnuter_paper_yaw_reference = traj_sp.yaw;
+
+		} else if (PX4_ISFINITE(traj_sp.yawspeed)) {
+			_hnuter_paper_yaw_reference =
+				matrix::wrap_pi(_hnuter_paper_yaw_reference + traj_sp.yawspeed * dt);
+		}
+
+		desired_rotation = Dcmf{Eulerf{0.f, 0.f, _hnuter_paper_yaw_reference}};
 
 		if (PX4_ISFINITE(traj_sp.yawspeed)) {
 			yaw_rate_reference = traj_sp.yawspeed;
@@ -1342,6 +1352,16 @@ bool MulticopterRateControl::runHnuterPaperLqriControl(
 		}
 	}
 
+	const float linear_jerk_limit = math::constrain(_param_hn_lqri_jerk_lim.get(), 0.1f, 50.f);
+	const float angular_jerk_limit = math::constrain(_param_hn_lqri_aj_lim.get(), 0.1f, 50.f);
+
+	for (int i = 0; i < 3; i++) {
+		virtual_linear_jerk(i) =
+			math::constrain(virtual_linear_jerk(i), -linear_jerk_limit, linear_jerk_limit);
+		virtual_angular_jerk(i) =
+			math::constrain(virtual_angular_jerk(i), -angular_jerk_limit, angular_jerk_limit);
+	}
+
 	Vector<float, hnuter::paper::kNumServos> servo_position{};
 
 	for (int i = 0; i < hnuter::paper::kNumServos; i++) {
@@ -1362,7 +1382,6 @@ bool MulticopterRateControl::runHnuterPaperLqriControl(
 		+ Vector3f{rotation_world_from_body.transpose()
 			   * ((acceleration_jerk_reference + virtual_linear_jerk) * hnuter::paper::kMass)};
 
-	const Vector3f current_force_body = measured_acceleration_body * hnuter::paper::kMass;
 	const Vector3f angular_acceleration = _hnuter_paper_ang_accel_filt;
 	const Vector3f angular_momentum{inertia_body * rates};
 	const Vector3f angular_acceleration_momentum{inertia_body * angular_acceleration};
@@ -1372,11 +1391,11 @@ bool MulticopterRateControl::runHnuterPaperLqriControl(
 		+ rates.cross(rates.cross(angular_velocity_reference))
 		+ virtual_angular_jerk;
 
-	// Allenspach et al. Eq. (43), with zero reference angular acceleration and jerk.
+	// The paper allocation model below computes actuator torques about the
+	// instantaneous CoM. Keep the wrench-rate torque in the same coordinates;
+	// adding CoM cross-force terms here would double-count pitch balance.
 	torque_derivative_body =
-		rates.cross(center_of_mass_body).cross(current_force_body)
-		+ center_of_mass_body.cross(force_derivative_body)
-		+ 2.f * rates.cross(angular_acceleration_momentum)
+		2.f * rates.cross(angular_acceleration_momentum)
 		+ angular_acceleration.cross(angular_momentum)
 		+ rates.cross(rates.cross(angular_momentum))
 		+ Vector3f{inertia_body * angular_reference_terms};
@@ -1390,7 +1409,7 @@ bool MulticopterRateControl::runHnuterPaperLqriControl(
 		rotation_world_from_body.transpose()
 		* ((acceleration_reference - gravity_world) * hnuter::paper::kMass)
 	};
-	tau_c = center_of_mass_body.cross(f_body) + rates.cross(angular_momentum);
+	tau_c = rates.cross(angular_momentum);
 
 	if (_param_hn_lqri_debug.get() > 0 && now - _hnuter_lqri_debug_time > 1_s) {
 		PX4_INFO("HN MODE5 e p %.2f %.2f %.2f | v %.2f %.2f %.2f | a %.2f %.2f %.2f",
