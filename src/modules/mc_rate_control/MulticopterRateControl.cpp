@@ -1227,6 +1227,13 @@ bool MulticopterRateControl::runHnuterPaperLqriControl(
 	Vector3f velocity_reference{};
 	Vector3f acceleration_reference{};
 	fillHnuterTrajectorySetpoint(traj_sp, position, position_reference, velocity_reference, acceleration_reference);
+	Vector3f acceleration_jerk_reference{};
+
+	for (int i = 0; i < 3; i++) {
+		if (PX4_ISFINITE(traj_sp.jerk[i])) {
+			acceleration_jerk_reference(i) = traj_sp.jerk[i];
+		}
+	}
 
 	const Dcmf rotation_world_from_body{Quatf(att.q)};
 	const Vector3f gravity_world{0.f, 0.f, hnuter::paper::kGravity};
@@ -1374,8 +1381,6 @@ bool MulticopterRateControl::runHnuterPaperLqriControl(
 	const Vector3f gravity_force_body{
 		rotation_world_from_body.transpose() * (gravity_world * hnuter::paper::kMass)
 	};
-	const Vector3f acceleration_jerk_reference{};
-
 	// Allenspach et al. Eq. (23).
 	force_derivative_body =
 		rates.cross(gravity_force_body)
