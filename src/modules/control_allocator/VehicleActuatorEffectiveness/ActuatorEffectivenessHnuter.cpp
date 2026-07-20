@@ -813,10 +813,7 @@ bool ActuatorEffectivenessHnuter::updatePaperDifferentialAllocation(
 		hnuter::paper::constrainActuatorRate(_paper_actuator_rate);
 
 		if (allocation_dt > 0.f) {
-			// The differential model and Jacobian are evaluated at the measured
-			// actuator state. Generate the next position command from that same
-			// state so servo lag cannot accumulate in a separate command integrator.
-			_paper_actuator_command = measured_state + _paper_actuator_rate * allocation_dt;
+			_paper_actuator_command += _paper_actuator_rate * allocation_dt;
 			hnuter::paper::constrainActuatorState(_paper_actuator_command);
 		}
 
