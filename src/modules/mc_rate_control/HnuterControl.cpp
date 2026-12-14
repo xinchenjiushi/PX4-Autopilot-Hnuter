@@ -1012,9 +1012,8 @@ bool HnuterControl::update(const vehicle_angular_velocity_s &angular_velocity,
 			const float scale = math::max(max_thrust_per_arm * l1, 1.f);
 
 			for (int axis = 0; axis < 3; axis += 2) {
-				const float limit = math::constrain(tau_limit(axis) / scale, 0.f, 1.f);
 				torque_setpoint_normalized(axis) = math::constrain(rate_torque(axis) + trim_torque(axis) / scale,
-								 -limit, limit);
+								 -1.f, 1.f);
 			}
 		}
 
