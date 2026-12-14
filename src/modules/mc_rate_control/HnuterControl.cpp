@@ -109,12 +109,20 @@ void HnuterControl::setControlActive(bool active, bool armed, RateControl &rate_
 				   AlphaFilter<float> &yaw_torque_filter)
 {
 	if (!armed) {
+		_calibration_latched = false;
 		reset();
 		_control_active = false;
 		_control_was_bypassed = false;
 		rate_control.resetIntegral();
 		yaw_torque_filter.reset(0.f);
 		return;
+	}
+
+	if (!_calibration_latched) {
+		_cg_3d = _param_hntr_cg_3d.update() && _param_hntr_cg_3d.get();
+		_cg_y = _param_hntr_cg_y.update() && PX4_ISFINITE(_param_hntr_cg_y.get())
+			? math::constrain(_param_hntr_cg_y.get(), -1.f, 1.f) : 0.f;
+		_calibration_latched = true;
 	}
 
 	if (active != _control_active || (!active && !_control_was_bypassed)) {
@@ -907,11 +915,14 @@ bool HnuterControl::update(const vehicle_angular_velocity_s &angular_velocity,
 	const float cg_x = math::constrain(_param_hntr_cg_x.get(), -1.f, 1.f);
 	const float cg_z = math::constrain(_param_hntr_cg_z.get(), -1.f, 1.f);
 	Vector3f gravity_torque{};
-	// Cancel the attitude-dependent gravity moment about the primary tilt axis.
-	// This feed-forward depends on attitude, mass and CG geometry, not collective
-	// thrust. At vertical Pitch it naturally falls toward the much smaller CG-Z
-	// contribution instead of retaining the level-flight tail command.
-	gravity_torque(1) = cg_z * gravity_force_body(0) - cg_x * gravity_force_body(2);
+
+	if (_cg_3d) {
+		gravity_torque = Vector3f{cg_x, _cg_y, cg_z}.cross(gravity_force_body);
+
+	} else {
+		gravity_torque(1) = cg_z * gravity_force_body(0) - cg_x * gravity_force_body(2);
+	}
+
 	Vector3f bias_torque{};
 	bias_torque(1) = -pitch_bias_normalized * max_tail_thrust_reference * l2;
 	Vector3f trim_torque{};
@@ -996,6 +1007,16 @@ bool HnuterControl::update(const vehicle_angular_velocity_s &angular_velocity,
 		torque_setpoint_normalized(1) = math::constrain(-rate_torque(1) + normalized_pitch_trim,
 						-normalized_pitch_limit, normalized_pitch_limit);
 		torque_setpoint_normalized(2) = math::constrain(rate_torque(2), -1.f, 1.f);
+
+		if (_cg_3d) {
+			const float scale = math::max(max_thrust_per_arm * l1, 1.f);
+
+			for (int axis = 0; axis < 3; axis += 2) {
+				const float limit = math::constrain(tau_limit(axis) / scale, 0.f, 1.f);
+				torque_setpoint_normalized(axis) = math::constrain(rate_torque(axis) + trim_torque(axis) / scale,
+								 -limit, limit);
+			}
+		}
 
 		rate_control.getRateControlStatus(output.rate_ctrl_status);
 		output.rate_ctrl_status.timestamp = hrt_absolute_time();

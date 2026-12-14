@@ -143,6 +143,9 @@ ActuatorEffectivenessHnuter::ActuatorEffectivenessHnuter(ModuleParams *parent)
 	_param_hntr_l1 = param_find("HNTR_L1");
 	_param_hntr_l2 = param_find("HNTR_L2");
 	_param_hntr_cg_z = param_find("HNTR_CG_Z");
+	_param_hntr_cg_3d = param_find("HNTR_CG_3D");
+	_param_hntr_s1_off_l = param_find("HNTR_S1_OFF_L");
+	_param_hntr_s1_off_r = param_find("HNTR_S1_OFF_R");
 	_param_hntr_s2_gear = param_find("HNTR_S2_GEAR");
 	_param_hntr_roll_sign = param_find("HNTR_ROLL_SIGN");
 	_param_hntr_tail_sign = param_find("HNTR_TAIL_SIGN");
@@ -558,6 +561,20 @@ void ActuatorEffectivenessHnuter::allocateAuxilaryControls(const float dt, int m
 
 void ActuatorEffectivenessHnuter::updateControlMode(const vehicle_control_mode_s &mode)
 {
+	if (mode.flag_armed && !_armed) {
+		int32_t enabled = 0;
+		_cg_3d = param_get(_param_hntr_cg_3d, &enabled) == 0 && enabled != 0;
+
+		auto primary_offset = [](param_t handle) {
+			float degrees = 0.f;
+			return param_get(handle, &degrees) == 0 && PX4_ISFINITE(degrees)
+			       ? math::radians(math::constrain(degrees, -15.f, 15.f)) : 0.f;
+		};
+
+		_primary_offset_left = primary_offset(_param_hntr_s1_off_l);
+		_primary_offset_right = primary_offset(_param_hntr_s1_off_r);
+	}
+
 	_armed = mode.flag_armed;
 	_handover.update(_armed, mode.flag_control_offboard_enabled && !mode.flag_control_allocation_enabled,
 			 mode.timestamp);
@@ -703,7 +720,9 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 
 	const float l1 = _l1;
 	const float l2 = _l2;
-	const float r_z = _cg_z;
+	// Full gravity trim owns the CG-Z terms on both axes. Use the same
+	// model below for allocation and reconstruction of the residual.
+	const float r_z = _cg_3d ? 0.f : _cg_z;
 	const float max_thrust_per_arm = _max_thrust_per_arm;
 	const float max_tail_thrust_positive = _max_tail_thrust_positive;
 	const float max_tail_thrust_negative = _max_tail_thrust_negative;
@@ -774,6 +793,31 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 	const float theta_angle_max = math::min(theta1_angle_max, theta2_angle_max);
 	const float alpha_limit = alpha_angle_max;
 	const float theta_limit = theta_angle_max;
+
+	// From here through branch selection, limits, handover and slew limiting,
+	// alpha is a logical shaft angle. History is already in that frame.
+	// At an undefined direction hold the previous shaft angle. On initial
+	// entry choose the equivalent turn within the servo's travel.
+	auto shaft_angle = [this](float angle, float offset, float forward, float vertical,
+				  float previous, float force) {
+		if (fabsf(offset) <= FLT_EPSILON) {
+			return angle;
+		}
+
+		const float min_projection = 1e-6f * math::max(force, 1.f);
+
+		if (forward * forward + vertical * vertical <= min_projection * min_projection) {
+			return _last_servo_update != 0 ? previous : -offset;
+		}
+
+		const float shaft = angle - offset;
+		return fabsf(shaft) > M_PI_F ? matrix::wrap_pi(shaft) : shaft;
+	};
+
+	if (_tilts.count() >= 4) {
+		alpha1 = shaft_angle(alpha1, _primary_offset_left, u1, u2, _last_servo_sp(1) * alpha1_angle_max, F1);
+		alpha2 = shaft_angle(alpha2, _primary_offset_right, u4, u5, _last_servo_sp(0) * alpha2_angle_max, F2);
+	}
 
 	if (_last_servo_update != 0
 	    && alpha_limit >= math::radians(179.0f)
@@ -935,8 +979,9 @@ void ActuatorEffectivenessHnuter::updateSetpoint(const matrix::Vector<float, NUM
 	float theta2_achieved = theta2;
 
 	if (num_tilts >= 4) {
-		alpha2_achieved = _last_servo_sp(0) * alpha2_angle_max;
-		alpha1_achieved = _last_servo_sp(1) * alpha1_angle_max;
+		// Reconstruct the physical thrust direction after command limiting.
+		alpha2_achieved = _last_servo_sp(0) * alpha2_angle_max + _primary_offset_right;
+		alpha1_achieved = _last_servo_sp(1) * alpha1_angle_max + _primary_offset_left;
 		theta2_achieved = _last_servo_sp(2) * theta2_servo_angle_max / _secondary_servo_gear_ratio;
 		theta1_achieved = _last_servo_sp(3) * theta1_servo_angle_max / _secondary_servo_gear_ratio;
 	}

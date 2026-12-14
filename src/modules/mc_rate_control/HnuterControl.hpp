@@ -102,6 +102,11 @@ private:
 	matrix::Vector2f _rc_tilt_sp{};
 	matrix::Quatf _rc_attitude_q_sp{};
 
+	// Snapshot calibration at arming, including entry through direct Offboard.
+	bool _calibration_latched{false};
+	bool _cg_3d{false};
+	float _cg_y{0.f};
+
 	DEFINE_PARAMETERS(
 		(ParamInt<px4::params::HNTR_CTRL_MODE>) _param_hntr_ctrl_mode,
 		(ParamFloat<px4::params::HNTR_MASS>) _param_hntr_mass,
@@ -111,6 +116,8 @@ private:
 		(ParamFloat<px4::params::HNTR_L1>) _param_hntr_l1,
 		(ParamFloat<px4::params::HNTR_L2>) _param_hntr_l2,
 		(ParamFloat<px4::params::HNTR_CG_X>) _param_hntr_cg_x,
+		(ParamFloat<px4::params::HNTR_CG_Y>) _param_hntr_cg_y,
+		(ParamBool<px4::params::HNTR_CG_3D>) _param_hntr_cg_3d,
 		(ParamFloat<px4::params::HNTR_CG_Z>) _param_hntr_cg_z,
 		(ParamFloat<px4::params::HNTR_POS_P_XY>) _param_hntr_pos_p_xy,
 		(ParamFloat<px4::params::HNTR_POS_P_Z>) _param_hntr_pos_p_z,

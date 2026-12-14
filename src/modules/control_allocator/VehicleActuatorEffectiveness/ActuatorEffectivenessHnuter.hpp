@@ -131,6 +131,9 @@ private:
 	param_t _param_hntr_l1{PARAM_INVALID};
 	param_t _param_hntr_l2{PARAM_INVALID};
 	param_t _param_hntr_cg_z{PARAM_INVALID};
+	param_t _param_hntr_cg_3d{PARAM_INVALID};
+	param_t _param_hntr_s1_off_l{PARAM_INVALID};
+	param_t _param_hntr_s1_off_r{PARAM_INVALID};
 	param_t _param_hntr_s2_gear{PARAM_INVALID};
 	param_t _param_hntr_roll_sign{PARAM_INVALID};
 	param_t _param_hntr_tail_sign{PARAM_INVALID};
@@ -158,6 +161,9 @@ private:
 	float _l1{0.33f};
 	float _l2{0.720f};
 	float _cg_z{0.f};
+	bool _cg_3d{false};
+	float _primary_offset_left{0.f};
+	float _primary_offset_right{0.f};
 	float _secondary_servo_gear_ratio{2.f};
 	float _roll_torque_sign{1.f};
 	float _tail_torque_sign{1.f};
