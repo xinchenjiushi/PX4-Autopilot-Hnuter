@@ -1,0 +1,15 @@
+diff --git a/ROMFS/px4fmu_common/init.d-posix/airframes/4051_gz_hnuter b/ROMFS/px4fmu_common/init.d-posix/airframes/4051_gz_hnuter
+index 45eb9cd1..9a9c7c62 100644
+--- a/ROMFS/px4fmu_common/init.d-posix/airframes/4051_gz_hnuter
++++ b/ROMFS/px4fmu_common/init.d-posix/airframes/4051_gz_hnuter
+@@ -175,6 +175,10 @@ param set-default CA_SV_TL3_CT 0
+ 
+ param set-default HNTR_CTRL_MODE 0
+ param set-default HNTR_MASS 4.5
++if [ "${PX4_UXRCE_DDS_NS:-}" = "hnuter_test" ]; then
++    # The SITL roll sweep reaches 80 degrees. Keep explicit user overrides.
++    param set-default FD_FAIL_R 90
++fi
+ param set-default HNTR_MAX_ARM_T 170.96
+ # Gazebo keeps its own symmetric rotor capability and motor-constant mapping;
+ # these limits are intentionally independent of the real Motor5 bench model.

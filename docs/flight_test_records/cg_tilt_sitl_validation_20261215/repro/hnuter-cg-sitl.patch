@@ -1,0 +1,20 @@
+diff --git a/Tools/simulation/gz/models/hnuter/model.sdf b/Tools/simulation/gz/models/hnuter/model.sdf
+index f3db06f8..e05047b7 100644
+--- a/Tools/simulation/gz/models/hnuter/model.sdf
++++ b/Tools/simulation/gz/models/hnuter/model.sdf
+@@ -5,12 +5,9 @@
+ 
+     <link name='base_link'>
+       <inertial>
+-        <!-- The real airframe's main-thrust resultant passes close to its CG.
+-             The imported mesh originally placed the assembled simulation CG
+-             about 0.105 m aft of that axis, creating a nonphysical collective
+-             pitch moment after real-aircraft tail compensation was removed. -->
+-        <pose>0.004 0 0 0 0 0</pose>
+-        <mass>3.0552478</mass>
++        <!-- Neutral whole-aircraft CG in base_link FLU: -0.060 +0.009 -0.005 m. -->
++        <pose>-0.074409812305 0.010596015869 -0.002830345434 0 0 0</pose>
++        <mass>5.05524782</mass>
+         <inertia>
+           <ixx>0.076945537</ixx> <ixy>0</ixy>
+           <ixz>0</ixz>

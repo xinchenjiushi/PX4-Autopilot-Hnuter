@@ -128,3 +128,13 @@ PY
 源码入口见 [参数定义](../src/modules/mc_rate_control/hnuter_control_params.c)、[姿态控制器](../src/modules/mc_rate_control/HnuterControl.cpp)、[控制分配器](../src/modules/control_allocator/VehicleActuatorEffectiveness/ActuatorEffectivenessHnuter.cpp) 和 [机型启动配置](../ROMFS/px4fmu_common/init.d/airframes/4051_gz_hnuter)。
 
 交接回报请注明 Ubuntu 版本、主机架构、工具链版本、Git 提交号、编译结果和校验输出。若编译失败，附第一条报错及其上下文和完整日志。
+
+## 6. Ubuntu 编译与 SITL 验证回报（2026-12-17）
+
+已完成 `cuav_7-nano_default` 整板构建、固件包核验以及 6.5 kg 偏心 / `+10°` 一级倾转零偏 Gazebo SITL 闭环验证，详见 [cg_tilt_sitl_validation_20261215/README.md](flight_test_records/cg_tilt_sitl_validation_20261215/README.md)。
+
+- **构建环境**：Ubuntu 24.04.3 LTS (`x86_64`)，`arm-none-eabi-gcc 13.2.1 20231009`，CMake `3.28.3`，Python `3.12.3`
+- **缺失依赖修复**：提交 `cc328f7fd1b19d1f9d80b36aaffc78aa3b3d1eb3` 补齐仓库漏提交的 `pydronecan/dronecan/dsdl` 解析模块（未修改飞控源码）
+- **固件包校验结果**：`PASS`，`board_id = 7000`，FLASH 镜像 `1,886,932` / `1,966,080` bytes（`95.97%`），四个新增参数默认 `0` 校验通过
+- **`.px4` SHA-256**：`85fcec8855a623306facf01f80b89d7bc2801adaa9cd54f83b67be59301cc388`
+- **关键实机提醒**：当前固件 `gravity_torque = +r × F_g`（未取负号），因此 `HNTR_CG_X/Y/Z` 需按 $-\mathbf{r}_{\text{CG}}$ 输入（后偏 `+`、左偏 `+`、下偏 `-`）；`HNTR_S1_OFF_L/R` 推力前倾为正，SITL 对照验证起飞前冲由 `+69.7 cm` 降至 `-15.3 cm`，Roll 60° 姿态耦合误差由 `(-3.76°, -7.30°, +8.27°)` 降至 `(-0.87°, +0.23°, -0.19°)`。
